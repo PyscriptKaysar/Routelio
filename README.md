@@ -1,3 +1,21 @@
+# Routelio
+
+A desktop AI assistant for Windows that sees your screen, remembers what you worked on, and acts inside your apps.
+
+![Asking Routelio for the key topics of a reading](docs/media/demo-screen.gif)
+![Routelio opening Notepad and typing in a new tab (sped up)](docs/media/demo-action.gif)
+
+*Recorded in the developer test panel. The product UI is still in progress.*
+
+**🚧 Work in progress.** What works today:
+- Reads any app on screen through the Windows accessibility tree
+- Remembers what you worked on, so you can ask "what was I doing?"
+- Clicks, types and presses keys in other apps (early, not reliable yet)
+
+The rest of this page is the full vision. Most of it isn't built yet.
+
+---
+
 > **Inspiration:** Google's [Project Mariner](https://deepmind.google/models/project-mariner/)
 > and [Project Astra](https://deepmind.google/models/project-astra/).
 > This file is the **product** — what Routelio is and who it's for. For how the
