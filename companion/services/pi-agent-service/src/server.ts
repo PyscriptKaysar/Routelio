@@ -1,0 +1,178 @@
+/**
+ * HTTP server for pi-agent-service
+ *
+ * Reason: Replaced stdin/stdout JSON-RPC with HTTP because:
+ * 1. stdin closes immediately on Windows (pipe buffering issue)
+ * 2. HTTP is debuggable with curl, no Mutex deadlocks
+ * 3. SSE enables real-time streaming of agent events to frontend
+ * 4. Matches the RapidOCR sidecar pattern already in this codebase
+ */
+
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import { serve } from "@hono/node-server";
+import { getAgent, resetAgent, stopAgent } from "./agent.js";
+import { buildScreenSummary } from "./tools/screen-context-summary.js";
+import { getEmbeddingWorkerStatus } from "./embedding-worker.js";
+import { getTimelineStatus } from "./timeline/worker.js";
+import type { AgentEvent } from "@mariozechner/pi-agent-core";
+
+const app = new Hono();
+
+// ── Health check ────────────────────────────────────────────────
+app.get("/health", (c) => {
+	return c.json({ status: "ok", version: "0.2.0" });
+});
+
+// ── Memory status ───────────────────────────────────────────────
+// Reason: the embedding worker stalled at tree 3 of 370 and failed silently for
+// weeks — nobody could tell without opening the SQLite file by hand. Anything
+// that can quietly stop working needs somewhere to say so.
+//   curl http://127.0.0.1:3040/memory/status
+app.get("/memory/status", (c) => {
+	try {
+		return c.json({
+			timeline: getTimelineStatus(),
+			embeddings: getEmbeddingWorkerStatus(),
+		});
+	} catch (err) {
+		return c.json(
+			{ error: err instanceof Error ? err.message : String(err) },
+			500,
+		);
+	}
+});
+
+// ── Agent status ────────────────────────────────────────────────
+app.get("/status", (c) => {
+	try {
+		const agent = getAgent();
+		const state = agent.state;
+		return c.json({
+			isStreaming: state.isStreaming,
+			messageCount: state.messages.length,
+			hasError: !!state.error,
+			error: state.error ? String(state.error) : null,
+		});
+	} catch (err) {
+		return c.json({ error: String(err) }, 500);
+	}
+});
+
+// ── Chat (SSE streaming) ───────────────────────────────────────
+app.post("/chat", async (c) => {
+	const body = (await c.req.json().catch(() => ({}))) as {
+		message?: string;
+		conversationId?: string;
+	};
+
+	if (!body.message) {
+		return c.json({ error: "message is required" }, 400);
+	}
+
+	const agent = getAgent();
+	const conversationId = body.conversationId ?? "default";
+	const userMessage = body.message;
+
+	// Reason: Pre-attach a compact window summary so the LLM already knows
+	// what apps are open without calling list_windows. Saves one full API
+	// round trip (~500-2000ms). Zero cost — just string concatenation from SQLite.
+	// Inspired by chat.rs which pre-attached OCR context to every message.
+	const screenSummary = buildScreenSummary();
+	const augmentedMessage = screenSummary
+		? `${userMessage}\n\n${screenSummary}`
+		: userMessage;
+
+	return streamSSE(c, async (stream) => {
+		// Reason: Subscribe to agent events and forward each as an SSE event.
+		// The frontend (or Rust) can process these for real-time UI updates.
+		const unsubscribe = agent.subscribe((event: AgentEvent) => {
+			stream.writeSSE({
+				event: "agent_event",
+				data: JSON.stringify({ conversationId, event }),
+			});
+		});
+
+		try {
+			await agent.prompt(augmentedMessage);
+
+			// Get the assistant's final response
+			const messages = agent.state.messages;
+			const lastMessage = messages[messages.length - 1];
+
+			await stream.writeSSE({
+				event: "done",
+				data: JSON.stringify({
+					message: lastMessage,
+					conversationId,
+				}),
+			});
+		} catch (err) {
+			await stream.writeSSE({
+				event: "error",
+				data: JSON.stringify({
+					error: err instanceof Error ? err.message : String(err),
+					stack: err instanceof Error ? err.stack : undefined,
+				}),
+			});
+		} finally {
+			unsubscribe();
+		}
+	});
+});
+
+// ── Reset conversation ─────────────────────────────────────────
+app.post("/reset", (c) => {
+	resetAgent();
+	return c.json({ success: true });
+});
+
+// ── Stop current generation ────────────────────────────────────
+app.post("/stop", (c) => {
+	stopAgent();
+	return c.json({ success: true });
+});
+
+// ── Graceful shutdown ──────────────────────────────────────────
+// Reason: Called by Rust (Tauri) before killing the process, so the
+// embedding worker stops cleanly and the port is released. This is
+// the primary fix for the "zombie on port 3040" issue — child.kill()
+// alone doesn't reliably close the server on Windows.
+app.post("/shutdown", (c) => {
+	console.error("[pi-agent-service] Shutdown requested via HTTP.");
+	// Respond first, then exit after a short delay
+	setTimeout(() => {
+		process.exit(0);
+	}, 200);
+	return c.json({ success: true });
+});
+
+/**
+ * Start the HTTP server on the given port.
+ * Writes the actual port to stdout as JSON so Rust can discover it.
+ */
+export function startServer(port: number): void {
+	const server = serve(
+		{ fetch: app.fetch, port },
+		(info) => {
+			const actualPort = typeof info.port === "number" ? info.port : port;
+
+			// Reason: First line on stdout is the port announcement.
+			// Rust reads exactly this line after spawning to know where to connect.
+			// All other logging goes to stderr (console.error).
+			process.stdout.write(JSON.stringify({ port: actualPort }) + "\n");
+
+			console.error(`[pi-agent-service] HTTP server listening on http://127.0.0.1:${actualPort}`);
+		},
+	);
+
+	// Graceful shutdown
+	const shutdown = () => {
+		console.error("[pi-agent-service] Shutting down...");
+		server.close();
+		process.exit(0);
+	};
+
+	process.on("SIGTERM", shutdown);
+	process.on("SIGINT", shutdown);
+}

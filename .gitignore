@@ -1,0 +1,76 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+.pnp
+.pnp.js
+
+# Build outputs
+dist/
+dist-electron/
+target/
+build/
+*.node
+*.exe
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+logs/
+_db/logs/
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Tauri
+src-tauri/target/
+src-tauri/WixTools/
+
+# Rust
+**/target/
+# Reason: Cargo.lock is committed on purpose — these are apps, not libraries,
+# so a locked dependency set keeps builds reproducible.
+
+# Temp files
+*.tmp
+*.temp
+.cache/
+
+# Large binary files (ONNX Runtime, models)
+*.zip
+*.pdb
+onnxruntime-*/
+*.dll
+*.so
+*.dylib
+
+# Reference clones of other people's projects — read locally, not ours to publish
+open-interpreter/
+openclaw/
+pi-mono/
+routelio-screenpipe/
+routelio-terminator/
+
+# Unused screenpipe tree (holds the large ONNX/CUDA binaries) — see claude.md
+companion/services/engine/
+
+# Personal data: local capture database and real screenshots
+_db/
+test-ocrimages/
