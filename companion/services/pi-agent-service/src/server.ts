@@ -9,16 +9,39 @@
  */
 
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { serve } from "@hono/node-server";
 import { getAgent, resetAgent, stopAgent } from "./agent.js";
-import { buildScreenSummary } from "./tools/screen-context-summary.js";
+import { buildLiveScreenSummary } from "./tools/screen-context-summary.js";
 import { getEmbeddingWorkerStatus } from "./embedding-worker.js";
 import { getTimelineStatus } from "./timeline/worker.js";
 import { releaseForeground } from "./tools/engine-client.js";
+import { toUiEvent } from "./ui-events.js";
 import type { AgentEvent } from "@mariozechner/pi-agent-core";
 
 const app = new Hono();
+
+// Reason: the Chat view talks to this server straight from the Tauri webview
+// (so it can read the event stream as it happens), and a webview is a browser
+// origin. Only the app's own origins are allowed — this is a loopback service
+// that can drive the desktop, so "any website" must not be able to call it.
+app.use(
+	"*",
+	cors({
+		origin: (origin) => {
+			if (!origin) return origin;
+			const allowed =
+				origin === "http://tauri.localhost" ||
+				origin === "https://tauri.localhost" ||
+				origin === "tauri://localhost" ||
+				/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin);
+			return allowed ? origin : null;
+		},
+		allowMethods: ["GET", "POST", "OPTIONS"],
+		allowHeaders: ["Content-Type"],
+	}),
+);
 
 // ── Health check ────────────────────────────────────────────────
 app.get("/health", (c) => {
@@ -79,7 +102,7 @@ app.post("/chat", async (c) => {
 	// what apps are open without calling list_windows. Saves one full API
 	// round trip (~500-2000ms). Zero cost — just string concatenation from SQLite.
 	// Inspired by chat.rs which pre-attached OCR context to every message.
-	const screenSummary = buildScreenSummary();
+	const screenSummary = await buildLiveScreenSummary();
 	const augmentedMessage = screenSummary
 		? `${userMessage}\n\n${screenSummary}`
 		: userMessage;
@@ -88,9 +111,13 @@ app.post("/chat", async (c) => {
 		// Reason: Subscribe to agent events and forward each as an SSE event.
 		// The frontend (or Rust) can process these for real-time UI updates.
 		const unsubscribe = agent.subscribe((event: AgentEvent) => {
+			// Reason: send the trimmed form — see ui-events.ts. The raw events
+			// carry whole UIA trees and would flood the window.
+			const ui = toUiEvent(event);
+			if (!ui) return;
 			stream.writeSSE({
 				event: "agent_event",
-				data: JSON.stringify({ conversationId, event }),
+				data: JSON.stringify({ conversationId, event: ui }),
 			});
 		});
 

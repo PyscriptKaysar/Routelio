@@ -18,7 +18,7 @@
 import "dotenv/config";
 import type { AgentEvent } from "@mariozechner/pi-agent-core";
 import { createAgent } from "../src/agent.js";
-import { buildScreenSummary } from "../src/tools/screen-context-summary.js";
+import { buildLiveScreenSummary } from "../src/tools/screen-context-summary.js";
 import { releaseForeground } from "../src/tools/engine-client.js";
 import { BYSTANDER, TARGET, desktop, find, makeChecker, openFixture, read, requireEngine, statusLine } from "./fixtures/harness.js";
 
@@ -51,7 +51,7 @@ async function ask(message: string): Promise<Run> {
 		}
 	});
 
-	const summary = buildScreenSummary();
+	const summary = await buildLiveScreenSummary();
 	await agent.prompt(summary ? `${message}\n\n${summary}` : message);
 	await releaseForeground();
 

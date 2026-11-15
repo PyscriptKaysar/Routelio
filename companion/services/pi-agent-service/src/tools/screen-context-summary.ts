@@ -12,6 +12,28 @@
 
 import Database from "better-sqlite3";
 import { getDbPath } from "./db-path.js";
+import { openWindows } from "./engine-client.js";
+
+const short = (title: string) => (title.length > 50 ? `${title.slice(0, 47)}...` : title);
+
+/**
+ * The same summary, from the engine's live window list.
+ *
+ * Reason: the stored list is capped at 12 windows and up to 2s old. The model
+ * treats this block as the truth about what is open, so a window missing
+ * from it was reported as "not open". Falls back to the stored summary when
+ * the engine can't be reached.
+ */
+export async function buildLiveScreenSummary(): Promise<string | null> {
+	const windows = await openWindows();
+	if (!windows || windows.length === 0) return buildScreenSummary();
+
+	const focused = windows.find((w) => w.foreground);
+	const others = windows.filter((w) => w !== focused).map((w) => `${w.app || "?"} (${short(w.title)})`);
+	const lines = ["[Screen context]", `Focused: ${focused ? `${focused.app} — ${focused.title}` : "(nothing)"}`];
+	if (others.length > 0) lines.push(`Open: ${others.join(", ")}`);
+	return lines.join("\n");
+}
 
 interface VisibleWindow {
 	app_name: string;

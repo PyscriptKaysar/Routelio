@@ -7,6 +7,7 @@
 //! | `POST /keys`     | key combo or text to a window (borrows the foreground)   |
 //! | `POST /release`  | return a foreground still on loan                        |
 //! | `GET  /desktop`  | foreground window, cursor, user idle time                |
+//! | `GET  /windows`  | every open window, right now, front to back              |
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -150,6 +151,40 @@ async fn desktop() -> Json<DesktopResponse> {
     })
 }
 
+#[derive(Serialize)]
+struct OpenWindow {
+    title: String,
+    /// Process name without extension ("Notepad", "chrome").
+    app: String,
+    foreground: bool,
+}
+
+#[derive(Serialize)]
+struct WindowsResponse {
+    windows: Vec<OpenWindow>,
+}
+
+/// Every visible titled window, front to back.
+///
+/// # Reason
+/// The stored window list (`frame_context`) is written every 2s and keeps at
+/// most 12 windows. On a busy desktop a window the user just opened simply
+/// wasn't in it, and the agent answered "I can't see that window" without
+/// ever trying. This is the same enumeration `/snapshot` resolves names
+/// against, so what the agent is told is open is exactly what it can act on.
+async fn windows() -> Json<WindowsResponse> {
+    let fg = input::foreground();
+    let windows = input::visible_windows()
+        .into_iter()
+        .map(|(h, title)| OpenWindow {
+            title,
+            app: crate::uia::process_name_of(input::hwnd(h)).unwrap_or_default(),
+            foreground: h == fg,
+        })
+        .collect();
+    Json(WindowsResponse { windows })
+}
+
 pub fn router(hands: Hands) -> Router {
     Router::new()
         .route("/snapshot", post(snapshot))
@@ -157,5 +192,6 @@ pub fn router(hands: Hands) -> Router {
         .route("/keys", post(keys))
         .route("/release", post(release))
         .route("/desktop", get(desktop))
+        .route("/windows", get(windows))
         .with_state(hands)
 }

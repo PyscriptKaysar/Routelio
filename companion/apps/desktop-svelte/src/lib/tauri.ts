@@ -167,7 +167,7 @@ export async function agentChat(
 }
 
 // Poll engine status periodically
-let pollInterval: number | null = null;
+let pollInterval: ReturnType<typeof setInterval> | null = null;
 
 export function startPollingEngineStatus(intervalMs = 5000): void {
   if (pollInterval) {

@@ -30,7 +30,9 @@ export const engineStatus = createEngineStore();
 export type View = 'hub' | 'chat' | 'brain' | 'widget' | 'rewind' | 'settings';
 
 function createNavigationStore() {
-  const { subscribe, set, update } = writable<View>('hub');
+  // Reason: Chat is the one view wired to the real backend, so it's where
+  // the app opens. Hub, Workflows and Rewind still show placeholder data.
+  const { subscribe, set, update } = writable<View>('chat');
 
   return {
     subscribe,

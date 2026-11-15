@@ -89,6 +89,28 @@ async function post(path: string, body: unknown, timeoutMs: number, signal?: Abo
 	});
 }
 
+export interface OpenWindow {
+	title: string;
+	/** Process name without extension ("Notepad", "chrome"). */
+	app: string;
+	foreground: boolean;
+}
+
+/**
+ * Every open window right now, front to back — or null if the engine is down.
+ * The same list the engine resolves window names against.
+ */
+export async function openWindows(signal?: AbortSignal): Promise<OpenWindow[] | null> {
+	try {
+		const res = await fetch(`${ENGINE_URL}/windows`, { signal: signalWith(3_000, signal) });
+		if (!res.ok) return null;
+		return ((await res.json()) as { windows: OpenWindow[] }).windows;
+	} catch (err) {
+		if (signal?.aborted) throw err;
+		return null;
+	}
+}
+
 /** A result for an action that never reached the engine. */
 export function notDone(summary: string, status: ActStatus = "failed"): ActResult {
 	return {

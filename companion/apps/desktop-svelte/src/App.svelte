@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { currentView, isEngineRunning } from './lib/stores';
   import { startPollingEngineStatus, startEngine, stopEngine } from './lib/tauri';
+  import { ensureBackend, send } from './lib/agent/session';
   import TitleBar from './components/TitleBar.svelte';
   import Hub from './components/views/Hub.svelte';
   import Chat from './components/views/Chat.svelte';
@@ -13,13 +14,15 @@
 
   // App state
   let isDarkMode = $state(true);
-  let initialPrompt = $state('');
   let activeSettingsTab = $state('general');
 
   // Initialize app
   onMount(() => {
     // Start polling engine status
     startPollingEngineStatus();
+    // Reason: bring the engine and the agent up on launch. They used to need
+    // switching on by hand in the developer panel before anything worked.
+    void ensureBackend();
   });
 
   // Navigation handlers
@@ -34,8 +37,8 @@
   }
 
   function handleHubSubmit(text: string) {
-    initialPrompt = text;
     currentView.set('chat');
+    void send(text);
   }
 
   function handleToggleTheme() {
@@ -84,11 +87,7 @@
           {isDarkMode}
         />
       {:else if $currentView === 'chat'}
-        <Chat 
-          {initialPrompt}
-          isWatching={$isEngineRunning}
-          {isDarkMode}
-        />
+        <Chat {isDarkMode} />
       {:else if $currentView === 'brain'}
         <Brain {isDarkMode} />
       {:else if $currentView === 'rewind'}

@@ -45,6 +45,7 @@ press_key (and type_text without a ref) are different: real keystrokes need the 
 
 NAMING WINDOWS:
 Wherever a tool takes a window name, give the window's TITLE (e.g. "Invoice 114 - Notepad"), not just its app — one app often has several windows. If a tool answers that a name matches more than one window, it lists their titles: pick the right one and call again. Check the "Window:" line of each result — it tells you which window you are actually reading or acting on.
+Never tell the user a window "isn't open" from a list alone. Try it: read it live by the name they used. If it truly isn't there, the result lists every window that is.
 
 DETAILS:
 - Elements marked (disabled) cannot be acted on. Don't try — say so, or do the step that enables them first.

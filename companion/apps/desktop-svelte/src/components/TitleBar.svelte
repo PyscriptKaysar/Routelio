@@ -31,7 +31,7 @@
       "font-semibold text-sm tracking-wide transition-colors",
       isDarkMode ? "text-neutral-200" : "text-neutral-800"
     )}>
-      Companion OS
+      Routelio
     </span>
   </div>
 

@@ -1,326 +1,290 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { Mic, Send, Paperclip, Monitor, User, Bot, Sparkles, Sidebar, PanelLeft, BrainCircuit, StopCircle, ArrowUp, Command, ChevronRight } from 'lucide-svelte';
+  import { tick } from 'svelte';
+  import { AlertCircle, ArrowUp, Plus, RotateCw, Square } from 'lucide-svelte';
   import { clsx } from 'clsx';
-  import ActionBlock from './chat/ActionBlock.svelte';
-  import PlanPanel from './chat/PlanPanel.svelte';
-  import SessionSidebar from './chat/SessionSidebar.svelte';
-  import ChatSettings from './chat/ChatSettings.svelte';
-  
-  const { initialPrompt, isWatching, isDarkMode } = $props<{
-    initialPrompt?: string;
-    isWatching: boolean;
-    isDarkMode: boolean;
-  }>();
-  
-  type MessageType = 'user' | 'ai' | 'action';
-  
-  interface Message {
-    id: string;
-    type: MessageType;
-    content?: string;
-    actionData?: {
-      title: string;
-      steps: { id: string; text: string; status: 'pending' | 'running' | 'completed' }[];
-    };
-  }
-  
-  interface PlanStep {
-    id: string;
-    title: string;
-    description?: string;
-    status: 'completed' | 'in-progress' | 'pending';
-  }
-  
-  interface Plan {
-    title: string;
-    steps: PlanStep[];
-  }
-  
+  import { backend, busy, ensureBackend, items, newChat, send, stop } from '../../lib/agent/session';
+  import type { Item, Step } from '../../lib/agent/turn';
+  import { renderMarkdown } from '../../lib/markdown';
+  import StepFeed from './chat/StepFeed.svelte';
+
+  const { isDarkMode } = $props<{ isDarkMode: boolean }>();
+
   let input = $state('');
-  let isPlanOpen = $state(true);
-  let isSidebarOpen = $state(true);
-  let mode = $state<'ask' | 'act'>('ask');
-  
-  // Mock Active Plan Data
-  let activePlan = $state<Plan | null>({
-    title: 'Setup Next.js Dashboard',
-    steps: [
-      { id: '1', title: 'Initialize Project Structure', description: 'Run create-next-app and setup base folders.', status: 'completed' },
-      { id: '2', title: 'Configure Tailwind CSS', description: 'Setup content paths and custom theme tokens.', status: 'completed' },
-      { id: '3', title: 'Install Dependencies', description: 'Adding framer-motion, lucide-react, and clsx.', status: 'in-progress' },
-      { id: '4', title: 'Create App Shell', description: 'Implement Sidebar and Top Navigation.', status: 'pending' },
-      { id: '5', title: 'Verify Deployment', status: 'pending' },
-    ]
-  });
-  
-  let messages = $state<Message[]>([
-    { 
-      id: '1', 
-      type: 'user', 
-      content: 'Can you help me setup a new Next.js project with Tailwind?' 
-    },
-    { 
-      id: '2', 
-      type: 'ai', 
-      content: 'I\'ll help you initialize the project. I\'ll start by creating the directory structure and installing the necessary dependencies.' 
-    },
-    {
-      id: '4',
-      type: 'action',
-      actionData: {
-        title: 'npx create-next-app@latest dashboard-v1',
-        steps: [
-          { id: 's1', text: 'Initializing project...', status: 'completed' },
-          { id: 's2', text: 'Installing react, react-dom, next...', status: 'completed' },
-          { id: 's3', text: 'Configuring eslint...', status: 'completed' },
-          { id: 's4', text: 'Success! Created dashboard-v1 at /Users/dev/dashboard-v1', status: 'completed' }
-        ]
+  let scroller: HTMLDivElement | undefined = $state();
+  let textarea: HTMLTextAreaElement | undefined = $state();
+
+  // Things Routelio can genuinely do today — each of these works.
+  const examples = [
+    'What’s on my screen right now?',
+    'What was I working on in the last 30 minutes?',
+    'Open Calculator and work out 128 × 46',
+    'Which windows do I have open?'
+  ];
+
+  type Block = { kind: 'steps'; id: string; steps: Step[] } | { kind: 'text'; item: Exclude<Item, Step> };
+
+  // Consecutive steps are drawn as one feed, so a task reads as a single
+  // timeline instead of a stack of separate cards.
+  const blocks = $derived.by(() => {
+    const out: Block[] = [];
+    for (const item of $items) {
+      if (item.kind === 'step') {
+        const last = out[out.length - 1];
+        if (last?.kind === 'steps') last.steps.push(item);
+        else out.push({ kind: 'steps', id: item.id, steps: [item] });
+      } else {
+        out.push({ kind: 'text', item });
       }
-    },
-    {
-      id: '5',
-      type: 'action',
-      actionData: {
-        title: 'npm install lucide-react clsx tailwind-merge',
-        steps: [
-          { id: 's1', text: 'Resolving packages...', status: 'completed' },
-          { id: 's2', text: 'Fetching manifests...', status: 'completed' },
-          { id: 's3', text: 'Added 3 packages in 2.4s', status: 'completed' }
-        ]
-      }
-    },
-    { 
-        id: '6', 
-        type: 'ai', 
-        content: 'I\'ve set up the project and installed the UI libraries. Would you like me to start the development server now?' 
-    },
-  ]);
-  
-  let messagesEndRef: HTMLDivElement;
-  
-  // Handle initial prompt
-  onMount(() => {
-    if (initialPrompt && !messages.find(m => m.content === initialPrompt)) {
-      messages = [
-        ...messages, 
-        { id: Date.now().toString(), type: 'user', content: initialPrompt }
-      ];
-      setTimeout(() => {
-        messages = [
-          ...messages,
-          { 
-            id: (Date.now() + 1).toString(), 
-            type: 'ai', 
-            content: 'Processing your request...' 
-          }
-        ];
-      }, 600);
     }
-    scrollToBottom();
+    return out;
   });
-  
-  function scrollToBottom() {
-    if (messagesEndRef) {
-      messagesEndRef.scrollIntoView({ behavior: 'smooth' });
-    }
+
+  const ready = $derived($backend.phase === 'ready');
+
+  // Reason: follow new content only while the reader is already at the
+  // bottom. Yanking the view down while they scroll back through a long
+  // change list is the kind of thing that makes a tool feel hostile.
+  let pinned = true;
+  function onScroll() {
+    if (!scroller) return;
+    pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   }
-  
   $effect(() => {
-    scrollToBottom();
+    void $items;
+    if (pinned) void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
   });
-  
-  function handleSend(e?: Event) {
-    e?.preventDefault();
-    if (!input.trim()) return;
-  
-    messages = [...messages, { id: Date.now().toString(), type: 'user', content: input }];
+
+  function submit(text = input) {
+    if (!text.trim() || $busy) return;
     input = '';
-    
-    // Simulate generic response
-    setTimeout(() => {
-      messages = [
-        ...messages, 
-        { 
-          id: (Date.now() + 1).toString(), 
-          type: 'ai', 
-          content: 'I\'ve noted that. Is there anything else you need assistance with right now?' 
-        }
-      ];
-    }, 1000);
+    pinned = true;
+    void send(text);
+    void tick().then(resize);
   }
-  
-  function handleNewChat() {
-    messages = []; 
-    activePlan = null;
-  }
-  
-  function handleKeyDown(e: KeyboardEvent) {
+
+  function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      submit();
     }
+  }
+
+  function resize() {
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
   }
 </script>
 
-<div class={clsx("flex h-full overflow-hidden font-sans selection:bg-indigo-500/30 transition-colors", isDarkMode ? "bg-neutral-950 text-neutral-200" : "bg-neutral-50 text-neutral-900")}>
-  <!-- LEFT: Session Sidebar -->
-  <SessionSidebar isOpen={isSidebarOpen} onNewChat={handleNewChat} {isDarkMode} />
-
-  <!-- CENTER: Main Chat Area -->
-  <div class="flex-1 flex flex-col min-w-0 relative">
-    
-    <!-- Minimal Header -->
-    <div class={clsx(
-        "absolute top-0 left-0 right-0 h-14 flex items-center justify-between px-6 z-10 transition-all",
-        isDarkMode 
-            ? "bg-gradient-to-b from-neutral-950 to-transparent" 
-            : "bg-gradient-to-b from-neutral-50 to-transparent"
-    )}>
-         <button 
-            onclick={() => isSidebarOpen = !isSidebarOpen}
-            class={clsx("transition-colors p-2", isDarkMode ? "text-neutral-500 hover:text-white" : "text-neutral-400 hover:text-neutral-800")}
+<div class={clsx('flex h-full flex-col', isDarkMode ? 'text-neutral-200' : 'text-neutral-900')}>
+  <!-- Status strip: is it actually running? -->
+  <div class="flex h-11 shrink-0 items-center justify-between px-5">
+    <div class="flex min-w-0 items-center gap-2 text-xs">
+      {#if $backend.phase === 'starting'}
+        <span class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber-400"></span>
+        <span class="text-neutral-500">Starting Routelio…</span>
+      {:else if $backend.phase === 'error'}
+        <AlertCircle class="h-3.5 w-3.5 shrink-0 text-red-400" />
+        <span class="truncate text-red-400" title={$backend.error ?? ''}>{$backend.error}</span>
+        <button
+          onclick={() => ensureBackend()}
+          class={clsx(
+            'flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition-colors',
+            isDarkMode ? 'border-white/10 text-neutral-300 hover:bg-white/5' : 'border-neutral-300 text-neutral-700 hover:bg-neutral-100'
+          )}
         >
-            <PanelLeft class="w-5 h-5" />
+          <RotateCw class="h-3 w-3" /> Retry
         </button>
-        <button 
-            onclick={() => isPlanOpen = !isPlanOpen}
-            class={clsx("transition-colors p-2", isDarkMode ? "text-neutral-500 hover:text-white" : "text-neutral-400 hover:text-neutral-800")}
-        >
-            <Sidebar class="w-5 h-5" />
-        </button>
+      {:else if !$backend.watching}
+        <span class="h-2 w-2 shrink-0 rounded-full bg-amber-400"></span>
+        <span class="truncate text-amber-400" title={$backend.error ?? ''}>Ready, but not watching the screen — {$backend.error}</span>
+      {:else}
+        <span class="h-2 w-2 shrink-0 rounded-full bg-emerald-400"></span>
+        <span class="text-neutral-500">Ready · watching your screen</span>
+      {/if}
     </div>
 
-    <!-- 1. Conversation Stream -->
-    <div class="flex-1 overflow-y-auto px-4 pt-20 pb-32 scrollbar-thin scrollbar-thumb-neutral-800 scrollbar-track-transparent">
-      <div class="max-w-3xl mx-auto flex flex-col gap-8">
-        {#each messages as msg}
-          <div class={clsx("flex flex-col", msg.type === 'user' ? 'items-end' : 'items-start')}>
-            
-            <!-- User Message: White/Dark Pill -->
-            {#if msg.type === 'user'}
-              <div class={clsx(
-                  "px-5 py-2.5 rounded-[20px] text-[15px] font-medium max-w-[85%] shadow-sm",
-                  isDarkMode ? "bg-neutral-100 text-neutral-950" : "bg-indigo-600 text-white"
-              )}>
-                {msg.content}
-              </div>
-            {/if}
+    {#if $items.length > 0}
+      <button
+        onclick={() => newChat()}
+        class={clsx(
+          'flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors',
+          isDarkMode ? 'text-neutral-400 hover:bg-white/5 hover:text-neutral-200' : 'text-neutral-500 hover:bg-neutral-200/60 hover:text-neutral-800'
+        )}
+      >
+        <Plus class="h-3.5 w-3.5" /> New chat
+      </button>
+    {/if}
+  </div>
 
-            <!-- AI Message: Plain Text -->
-            {#if msg.type === 'ai'}
-              <div class={clsx(
-                  "text-[15px] leading-7 px-1 max-w-3xl w-full transition-colors",
-                  isDarkMode ? "text-neutral-300" : "text-neutral-800"
-              )}>
-                {msg.content}
-              </div>
-            {/if}
-
-            <!-- Action Block: Collapsible Row -->
-            {#if msg.type === 'action' && msg.actionData}
-              <div class="w-full">
-                <ActionBlock title={msg.actionData.title} steps={msg.actionData.steps} {isDarkMode} />
-              </div>
-            {/if}
-            
+  <!-- Conversation -->
+  <div bind:this={scroller} onscroll={onScroll} class="scrollbar-thin flex-1 overflow-y-auto px-5">
+    <div class="mx-auto flex min-h-full max-w-2xl flex-col gap-5 pb-6 pt-2">
+      {#if $items.length === 0}
+        <div class="my-auto flex flex-col items-start pb-10">
+          <h1 class={clsx('text-[28px] font-light tracking-tight', isDarkMode ? 'text-white' : 'text-neutral-900')}>
+            What should I do?
+          </h1>
+          <p class="mt-2 max-w-md text-sm leading-6 text-neutral-500">
+            I can read what's on your screen, remember what you worked on, and click and type in your apps — in the
+            background, while you keep using your PC. You'll see every step and whether it really worked.
+          </p>
+          <div class="mt-7 flex w-full flex-col gap-2">
+            {#each examples as example}
+              <button
+                onclick={() => submit(example)}
+                disabled={!ready}
+                class={clsx(
+                  'w-full rounded-xl border px-4 py-2.5 text-left text-sm transition-colors disabled:opacity-40',
+                  isDarkMode
+                    ? 'border-white/10 bg-white/[0.03] text-neutral-300 hover:border-white/20 hover:bg-white/[0.06]'
+                    : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
+                )}
+              >
+                {example}
+              </button>
+            {/each}
           </div>
-        {/each}
-        <div bind:this={messagesEndRef}></div>
-      </div>
-    </div>
+        </div>
+      {/if}
 
-    <!-- 2. Floating Input Dock -->
-    <div class="absolute bottom-6 left-0 right-0 px-4">
-      <div class="max-w-3xl mx-auto flex flex-col gap-2">
-        <!-- Input Bar -->
-        <div class={clsx(
-            "backdrop-blur-xl border rounded-[24px] shadow-2xl p-2 flex items-center gap-2 transition-all focus-within:ring-1",
-            isDarkMode 
-                ? "bg-neutral-900/90 border-white/10 focus-within:ring-white/20" 
-                : "bg-white/90 border-neutral-200 focus-within:ring-indigo-300 shadow-xl"
-        )}>
-          
-          <button class={clsx(
-              "p-2.5 transition-colors rounded-full",
-              isDarkMode ? "text-neutral-500 hover:text-white hover:bg-white/5" : "text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100"
-          )}>
-            <Paperclip class="w-5 h-5" />
-          </button>
-
-          <textarea
-            bind:value={input}
-            onkeydown={handleKeyDown}
-            placeholder={mode === 'act' ? "Describe a task to execute..." : "Ask me anything about workflows..."}
+      {#each blocks as block (block.kind === 'steps' ? block.id : block.item.id)}
+        {#if block.kind === 'steps'}
+          <StepFeed steps={block.steps} {isDarkMode} />
+        {:else if block.item.kind === 'user'}
+          <div
             class={clsx(
-                "flex-1 bg-transparent border-none px-2 py-3 max-h-32 min-h-[44px] focus:ring-0 focus:outline-none resize-none text-[15px]",
-                isDarkMode ? "text-neutral-200 placeholder-neutral-500" : "text-neutral-900 placeholder-neutral-400"
-            )}
-            rows={1}
-          ></textarea>
-
-          {#if isWatching}
-             <div class="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-500/10 rounded-full border border-indigo-500/20 mr-1">
-                <Monitor class="w-3.5 h-3.5 text-indigo-400" />
-                <span class="text-[10px] font-medium text-indigo-300">Context On</span>
-             </div>
-          {/if}
-
-          <button 
-            onclick={() => handleSend()}
-            disabled={!input.trim()}
-            class={clsx(
-                "p-2.5 rounded-full transition-all disabled:opacity-50",
-                isDarkMode 
-                    ? "bg-white text-black hover:bg-neutral-200 disabled:bg-neutral-800 disabled:text-neutral-500" 
-                    : "bg-neutral-900 text-white hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400"
+              'max-w-[85%] self-end whitespace-pre-wrap rounded-[20px] px-4 py-2.5 text-[15px] font-medium',
+              isDarkMode ? 'bg-neutral-100 text-neutral-950' : 'bg-neutral-900 text-white'
             )}
           >
-            <ArrowUp class="w-5 h-5" />
-          </button>
-        </div>
-        
-        <!-- Footer with Mode Toggle (Left) and Version Info (Right) -->
-        <div class="flex items-center justify-between px-2">
-            <!-- Mode Toggle Pills - Moved here -->
-            <div class={clsx(
-                "backdrop-blur-md p-0.5 rounded-full border flex gap-1 shadow-sm transition-colors",
-                isDarkMode ? "bg-neutral-900/50 border-white/5" : "bg-white/50 border-neutral-200"
-            )}>
-                <button 
-                    onclick={() => mode = 'ask'}
-                    class={clsx(
-                        "px-3 py-1 rounded-full text-[10px] font-bold transition-all",
-                        mode === 'ask' 
-                            ? (isDarkMode ? "bg-white text-black shadow-sm" : "bg-neutral-900 text-white shadow-sm") 
-                            : (isDarkMode ? "text-neutral-500 hover:text-white" : "text-neutral-500 hover:text-neutral-900")
-                    )}
-                >
-                    Ask
-                </button>
-                <button 
-                    onclick={() => mode = 'act'}
-                    class={clsx(
-                        "px-3 py-1 rounded-full text-[10px] font-bold transition-all",
-                        mode === 'act' 
-                            ? (isDarkMode ? "bg-indigo-600 text-white shadow-sm" : "bg-indigo-600 text-white shadow-sm")
-                            : (isDarkMode ? "text-neutral-500 hover:text-white" : "text-neutral-500 hover:text-neutral-900")
-                    )}
-                >
-                    Act
-                </button>
-            </div>
+            {block.item.text}
+          </div>
+        {:else if block.item.kind === 'assistant'}
+          <div class={clsx('prose-reply w-full px-1 text-[15px] leading-7', isDarkMode ? 'text-neutral-300' : 'text-neutral-800')}>
+            <!-- Safe: renderMarkdown escapes everything before adding its few tags. -->
+            {@html renderMarkdown(block.item.text)}
+          </div>
+        {:else}
+          <div class="flex w-full items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-300">
+            <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{block.item.text}</span>
+          </div>
+        {/if}
+      {/each}
 
-            <ChatSettings {isDarkMode} />
+      {#if $busy && $items[$items.length - 1]?.kind === 'user'}
+        <div class="flex items-center gap-2 px-1 text-sm text-neutral-500">
+          <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-400"></span> Thinking…
         </div>
-      </div>
+      {/if}
     </div>
   </div>
 
-  <!-- RIGHT: Plan Panel -->
-  {#if isPlanOpen}
-    <div class="shrink-0 overflow-hidden w-80 h-full">
-        <PlanPanel plan={activePlan} {isDarkMode} />
+  <!-- Input dock -->
+  <div class="shrink-0 px-5 pb-5">
+    <div
+      class={clsx(
+        'mx-auto flex max-w-2xl items-end gap-2 rounded-[22px] border p-2 shadow-xl transition-colors',
+        isDarkMode ? 'border-white/10 bg-neutral-900 focus-within:border-white/25' : 'border-neutral-200 bg-white focus-within:border-indigo-300'
+      )}
+    >
+      <textarea
+        bind:this={textarea}
+        bind:value={input}
+        oninput={resize}
+        onkeydown={onKeyDown}
+        rows={1}
+        placeholder={ready ? 'Ask about your screen, or tell me what to do…' : 'Starting…'}
+        class={clsx(
+          'max-h-40 min-h-[40px] flex-1 resize-none border-none bg-transparent px-3 py-2 text-[15px] focus:outline-none focus:ring-0',
+          isDarkMode ? 'text-neutral-100 placeholder-neutral-600' : 'text-neutral-900 placeholder-neutral-400'
+        )}
+      ></textarea>
+
+      {#if $busy}
+        <button
+          onclick={() => stop()}
+          title="Stop"
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rose-500 text-white transition-colors hover:bg-rose-400"
+        >
+          <Square class="h-4 w-4 fill-current" />
+        </button>
+      {:else}
+        <button
+          onclick={() => submit()}
+          disabled={!input.trim() || !ready}
+          title="Send"
+          class={clsx(
+            'flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed',
+            isDarkMode
+              ? 'bg-white text-black hover:bg-neutral-200 disabled:bg-neutral-800 disabled:text-neutral-600'
+              : 'bg-neutral-900 text-white hover:bg-neutral-700 disabled:bg-neutral-200 disabled:text-neutral-400'
+          )}
+        >
+          <ArrowUp class="h-5 w-5" />
+        </button>
+      {/if}
     </div>
-  {/if}
+  </div>
 </div>
+
+<style>
+  /* Spacing for the handful of tags renderMarkdown emits. */
+  .prose-reply :global(p + p),
+  .prose-reply :global(p + ul),
+  .prose-reply :global(p + ol),
+  .prose-reply :global(ul + p),
+  .prose-reply :global(ol + p),
+  .prose-reply :global(pre + p),
+  .prose-reply :global(p + pre) {
+    margin-top: 0.65rem;
+  }
+  .prose-reply :global(ul),
+  .prose-reply :global(ol) {
+    padding-left: 1.25rem;
+  }
+  .prose-reply :global(ul) {
+    list-style: disc;
+  }
+  .prose-reply :global(ol) {
+    list-style: decimal;
+  }
+  .prose-reply :global(li) {
+    margin: 0.15rem 0;
+  }
+  .prose-reply :global(.nested) {
+    padding-left: 2.5rem;
+  }
+  .prose-reply :global(ol + ul),
+  .prose-reply :global(ul + ol) {
+    margin-top: 0.15rem;
+  }
+  .prose-reply :global(strong) {
+    font-weight: 600;
+    color: inherit;
+    filter: brightness(1.25);
+  }
+  .prose-reply :global(code) {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 0.86em;
+    padding: 0.1em 0.35em;
+    border-radius: 0.35rem;
+    background: rgba(127, 127, 127, 0.18);
+  }
+  .prose-reply :global(pre) {
+    overflow-x: auto;
+    padding: 0.75rem 0.9rem;
+    border-radius: 0.6rem;
+    background: rgba(127, 127, 127, 0.14);
+  }
+  .prose-reply :global(pre code) {
+    padding: 0;
+    background: none;
+  }
+  .prose-reply :global(a) {
+    color: #818cf8;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+</style>

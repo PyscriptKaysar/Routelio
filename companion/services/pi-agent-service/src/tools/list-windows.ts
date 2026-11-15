@@ -1,18 +1,18 @@
 /**
- * List visible windows tool
+ * List open windows.
  *
- * Reason: Gives the agent awareness of ALL open windows, not just
- * the foreground one. Queries frame_context.visible_windows_json
- * which captures up to 12 visible (non-minimized) windows per frame.
- * Output is trimmed to app name + title only — pixel coordinates
- * (x, y, width, height, z-order) are omitted because the LLM doesn't
- * use them for Q&A tasks. This reduces token count ~60%.
+ * Reason: asks the engine for the windows open RIGHT NOW. It used to read the
+ * stored `frame_context` row, which is up to 2s old and keeps only 12
+ * windows — so on a busy desktop a window could be open and simply not
+ * listed, and the model concluded it didn't exist. The stored list is kept
+ * only as a fallback for when the engine is down, and says so.
  */
 
 import { Type, type Static } from "@sinclair/typebox";
 import type { AgentTool } from "@mariozechner/pi-agent-core";
 import Database from "better-sqlite3";
 import { getDbPath } from "./db-path.js";
+import { openWindows } from "./engine-client.js";
 
 const ListWindowsParams = Type.Object({});
 
@@ -37,12 +37,32 @@ export const listWindows: AgentTool<typeof ListWindowsParams, ListWindowsDetails
 	name: "list_windows",
 	label: "List Windows",
 	description:
-		"List all currently visible (non-minimized) windows on the user's screen. Returns app names and window titles. Use this to understand the user's workspace.",
+		"List every window open on the user's desktop right now, front to back, as `app — title`. " +
+		"Use the TITLE when naming a window to another tool.",
 	parameters: ListWindowsParams,
 
 	async execute(_toolCallId, _params, signal) {
 		if (signal?.aborted) throw new Error("Operation aborted");
 
+		const live = await openWindows(signal);
+		if (live) {
+			const focused = live.find((w) => w.foreground);
+			const lines = [
+				`Open windows right now (${live.length}), front to back:`,
+				...live.map((w) => `${w.app || "?"} — ${w.title}${w.foreground ? " [FOCUSED]" : ""}`),
+			];
+			return {
+				content: [{ type: "text", text: lines.join("\n") }],
+				details: {
+					timestamp: new Date().toISOString(),
+					focusedApp: focused?.app ?? "",
+					focusedTitle: focused?.title ?? "",
+					windowCount: live.length,
+				},
+			};
+		}
+
+		// Engine unreachable — fall back to the last stored list.
 		const db = new Database(getDbPath(), { readonly: true, fileMustExist: true });
 
 		try {
@@ -86,6 +106,7 @@ export const listWindows: AgentTool<typeof ListWindowsParams, ListWindowsDetails
 			// Pixel coordinates (x, y, width, height, z-order) removed because
 			// the LLM doesn't use them for answering questions. Saves tokens.
 			const lines: string[] = [
+				"(The engine is not reachable — this is the last STORED list. It may be out of date and holds at most 12 windows.)",
 				`Visible windows (${windows.length}):`,
 				`Focused: ${focusedApp} — ${focusedTitle}`,
 				"",

@@ -13,8 +13,10 @@
     "windows": [
       {
         "title": "Routelio",
-        "width": 800,
-        "height": 600
+        "width": 980,
+        "height": 740,
+        "minWidth": 560,
+        "minHeight": 480
       }
     ],
     "security": {

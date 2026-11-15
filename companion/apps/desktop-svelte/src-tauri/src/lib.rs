@@ -588,8 +588,20 @@ pub fn run() {
 
     // Reason: Gracefully shut down the pi-agent Node.js subprocess when the app exits.
     // Sends POST /shutdown to release port 3040, then force-kills as fallback.
-    app.run(move |_app_handle, event| {
+    app.run(move |app_handle, event| {
         if let RunEvent::Exit = event {
+            // Reason: the engine is started automatically now, so it must be
+            // stopped automatically too — otherwise closing the window leaves
+            // a process recording the screen with no app attached to it.
+            if let Some(engine) = app_handle.try_state::<EngineState>() {
+                if let Ok(mut runtime) = engine.0.lock() {
+                    if let Some(mut child) = runtime.child.take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                }
+            }
+
             let mut runtime = agent_state_for_cleanup.lock().expect("agent cleanup lock");
             if let Some(mut child) = runtime.child.take() {
                 pi_agent::graceful_shutdown(runtime.port, &mut child);

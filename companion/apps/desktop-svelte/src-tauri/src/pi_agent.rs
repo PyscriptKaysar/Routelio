@@ -105,7 +105,11 @@ pub fn agent_status(state: tauri::State<'_, AgentState>) -> AgentStatus {
     runtime.status.clone()
 }
 
-#[tauri::command]
+// Reason: `async` moves this off the main thread. It waits (up to 10s) for
+// the Node service to announce its port, and now that the app starts the
+// agent on launch, doing that on the main thread froze the window while it
+// was still drawing its first frame.
+#[tauri::command(async)]
 pub fn agent_start(state: tauri::State<'_, AgentState>, app: tauri::AppHandle) -> AgentStatus {
     let mut runtime = state.0.lock().expect("agent status lock");
     refresh_agent_status(&mut runtime);
