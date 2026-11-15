@@ -28,12 +28,21 @@ export interface TimelineRecord {
  * one minute of work, which would exhaust a 1 GB budget in hours and make the
  * rows unreadable anyway.
  *
- * A memory record does not need the whole document. Titles, headings and the
- * opening of the content sit at the top of the tree, so the first few KB are by
- * far the most identifying part. If the user wants the full contents of a file
- * they had open, that's a live read of the file, not a memory.
+ * A memory record does not need the whole document. If the user wants the
+ * full contents of a file they had open, that's a live read of the file, not a
+ * memory.
+ *
+ * Why 16 KB and not the original 4 KB: measured 29 Sept 2026 on a course
+ * session (see TASK.md). The first 4 KB of a real page is navigation — the
+ * course-outline sidebar — so the lesson body and the lab questions were cut
+ * from every one of 52–201 captures and never reached memory. At 16 KB they
+ * survive, for 2.9x the storage (~1.5 MB/hour, ~84 MB/week against a 1 GB
+ * budget). Disk was never the constraint.
+ *
+ * This still keeps the FIRST 16 KB. Dropping navigation before capping would
+ * fix the cause rather than the symptom; that is not done here.
  */
-export const MAX_TEXT_CHARS = 4_000;
+export const MAX_TEXT_CHARS = 16_000;
 
 /** Truncate stored text, marking it so nothing silently looks complete. */
 export function capText(text: string): string {
