@@ -5,7 +5,7 @@
 > tells you *"Done, saved it!"* — the one failure mode the vision doc says kills
 > trust.
 
-**Status:** written, not started · **Depends on:** [01](01-action-layer.md) (the tools) · **Unlocks:** Shadow Mode (a recorded workflow you can't verify is worthless); trustworthy Autopilot
+**Status:** ✅ goal met a different way, Nov 2026 — superseded by the engine's hands; see [`docs/fable-run.md`](../docs/fable-run.md). Not built as written: instead of turning on Terminator's diff flag, actions moved into the Rust engine (act on a ref, re-read, return a verdict), which also made them run in the background · **Depends on:** [01](01-action-layer.md) (the tools) · **Unlocks:** Shadow Mode (a recorded workflow you can't verify is worthless); trustworthy Autopilot
 
 ---
 
@@ -79,13 +79,13 @@ unbuilt. This plan does not touch it.
 
 ## Done when
 
-- [ ] Clicking a disabled element reports it as disabled, never as success
-- [ ] Every action says whether the screen changed
-- [ ] An action that changes nothing is clearly distinguishable from one that works
-- [ ] Action results are **smaller** than today's tree dump, not bigger
-- [ ] Latency per action hasn't noticeably grown (see the risk below)
-- [ ] The system prompt describes what the tools actually do
-- [ ] Only `pi-agent-service` changes — no engine, no Tauri, no UI
+- [x] Clicking a disabled element reports it as disabled, never as success
+- [x] Every action says whether the screen changed
+- [x] An action that changes nothing is clearly distinguishable from one that works
+- [x] Action results are **smaller** than today's tree dump, not bigger
+- [x] Latency per action hasn't noticeably grown — ~0.5s on small windows; big windows (VS Code) still slow
+- [x] The system prompt describes what the tools actually do
+- [ ] ~~Only `pi-agent-service` changes~~ — deliberately not: the engine is where it was done
 
 ## Not in this plan
 

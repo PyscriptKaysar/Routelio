@@ -1,6 +1,6 @@
 # Architecture — how Routelio fits together today
 
-What actually exists and runs, as of September 2026. For what we're *going* to
+What actually exists and runs, as of November 2026. For what we're *going* to
 build, see [`../PLANNING.md`](../PLANNING.md).
 
 ---
@@ -18,24 +18,27 @@ Three processes, one database.
                             │ invoke()        │ spawns + HTTP/SSE
                             ▼                 ▼
                  ┌──────────────────┐   ┌──────────────────────────┐
-                 │ Capture engine   │   │ Pi Agent service (Node)  │
-                 │ Rust, every 2s   │   │ port 3040, Hono + SSE    │
-                 │ port 3041 (HTTP) │◄──┤ 7 tools, gpt-5.4-mini    │
-                 └────────┬─────────┘   └────────────┬─────────────┘
-                          │ writes                   │ reads
-                          ▼                          ▼
-                    ┌──────────────────────────────────────┐
-                    │   SQLite  _db/routelio.db  (WAL)     │
-                    └──────────────────────────────────────┘
-                                                      │ acts on
-                                                      ▼
-                                          @mediar-ai/terminator → Windows UIA
+                 │ Engine           │   │ Pi Agent service (Node)  │
+                 │ Rust: eyes+hands │   │ port 3040, Hono + SSE    │
+                 │ port 3041 (HTTP) │◄──┤ 8 tools, gpt-5.4-mini    │
+                 └───┬──────────┬───┘   └────────────┬─────────────┘
+              writes │          │ acts on            │ reads
+                     ▼          ▼                    ▼
+       ┌───────────────────┐  Windows UIA   ┌──────────────────────┐
+       │ SQLite            │  (patterns —   │ SQLite               │
+       │ _db/routelio.db   │  no mouse,     │ (same file, WAL)     │
+       └───────────────────┘  no focus)     └──────────────────────┘
 ```
 
 **The split that matters:** the engine records the **past** (foreground window,
-every 2s, into the DB). The agent reads the **present** (pulls the latest tree
-from the DB on each question, or asks the engine for a live capture when the
-question means "right now").
+every 2s, into the DB) and is also the only thing that touches the **present**:
+the agent asks it for a live look at a window, and asks it to act. The Chat
+view talks to the agent directly over SSE.
+
+**Seeing and acting are one process.** A live look stamps a ref (`e12`) on
+every element and the engine keeps the live element behind it, so "click e12"
+operates the exact control the model was shown. See
+[`fable-run.md`](fable-run.md) for why, and what it took.
 
 ---
 
@@ -51,7 +54,8 @@ writes it to SQLite, plus a list of every visible window.
 | `main.rs` | The 2s capture loop |
 | `uia.rs` | Accessibility-tree walk + the diff gate |
 | `capture.rs` | Visible-window context — title, app, bounds, z-order |
-| `http.rs` | Axum server on **3041**: `POST /capture` for live reads |
+| `http.rs` | Axum server on **3041**: `POST /capture`, plus the hands' routes |
+| `hands/` | **Acting.** See below |
 | `db.rs` | SQLite storage |
 | `ocr.rs`, `frame_diff.rs` | OCR + screenshot pipeline — **present but disabled** |
 
@@ -64,6 +68,41 @@ on demand rather than the foreground one — same walker, same output shape. Cos
 0.25s for Notepad, ~1s for Chrome, ~5s for VS Code.
 Port overridable with `ROUTELIO_ENGINE_PORT`.
 
+#### The hands — `routelio-engine/src/hands/`
+
+| Route | What it does |
+|---|---|
+| `POST /snapshot` | Live tree of a named window. Every node has a ref, plus `disabled` / `checked` / `selected` / `expanded` state |
+| `POST /act` | Act on a ref: `click`, `open`, `right_click`, `select`, `toggle`, `expand`, `collapse`, `set_text`. Returns a verdict and what changed |
+| `POST /keys` | A key combo or text to a window — the only route that needs the foreground |
+| `POST /release` | Hand back a foreground still on loan |
+| `GET /windows` | Every open window right now (the stored list is capped at 12) |
+| `GET /desktop` | Foreground window, cursor, user idle time |
+
+| File | Job |
+|---|---|
+| `snapshot.rs` | Walk a window, stamp refs, keep the elements |
+| `identity.rs` | Keep a ref on the same control when its runtime id changes between walks |
+| `window.rs` | Resolve a spoken window name — and refuse to guess between two |
+| `strategy.rs` | How an action is delivered: UIA pattern first, real input last |
+| `act.rs` | Act, re-read the window, decide the verdict |
+| `diff.rs` | What changed between two looks |
+| `input.rs`, `keys.rs` | Real keyboard/mouse, and borrowing the foreground politely |
+
+**Pattern-first.** Invoke / Toggle / SelectionItem / ExpandCollapse / Value
+operate a control directly, so the default path uses **no mouse and no focus**
+and works on a window behind others. That depends on one setting — the UIA
+client is created with `AutoSetFocus = false` (`uia::new_automation`); with
+the default, every pattern call drags the target window to the front.
+
+**Every action ends in one verdict:** `ok` (effect observed), `unconfirmed`
+(changed, but not as expected), `sent` (keys delivered, nothing to confirm),
+`no_change` (delivered, window identical), `refused` (disabled / read-only /
+stale / ambiguous / user busy — not attempted), `failed`.
+
+**Keystrokes borrow the foreground:** the engine waits for the user to pause,
+brings the window forward, sends the keys, and restores focus and cursor.
+
 ### 2. Pi Agent service — `companion/services/pi-agent-service/` (Node + TS)
 
 The brain. A Hono HTTP server on **3040** with SSE streaming, running
@@ -73,26 +112,32 @@ The brain. A Hono HTTP server on **3040** with SSE streaming, running
 |---|---|
 | `server.ts` | HTTP + SSE |
 | `agent.ts` | The agent loop, model config, tool registration, history pruning |
+| `system-prompt.ts` | The contract between the model and the tools |
+| `ui-events.ts` | Trims agent events to what the Chat view needs (no 40 KB trees per frame) |
 | `embedding-worker.ts` | Background embedder — polls every 10s |
 | `db.ts` / `schema.ts` | SQLite + sqlite-vec setup |
 | `extract-chunks.ts` / `embed.ts` | Chunking and the embeddings API client |
-| `tools/` | The seven tools |
+| `tools/` | The eight tools. `engine-client.ts` is the one place that talks to the engine |
 
-**The seven tools:**
+**The eight tools:**
 
 | Tool | What it does |
 |---|---|
-| `list_windows` | Every visible window, from `frame_context` |
-| `get_screen_context` | The UIA tree for a window — from the DB, or `live: true` for a fresh capture. Shows the data's age on every read |
-| `search_memory` | Hybrid semantic + keyword search over past screen activity |
-| `open_application` | Launch an app |
-| `click_element` | Find and click a UI element |
-| `type_text` | Type into an element |
-| `press_key` | Key combos — `Enter`, `Ctrl+S` |
+| `list_windows` | Every open window, live from the engine |
+| `get_screen_context` | The UIA tree for a window — from the DB, or `live: true` for a fresh one **with refs**. Shows the data's age on every read |
+| `what_happened` | The recorded timeline — what the user was doing, when |
+| `search_memory` | Keyword search over past screen activity |
+| `open_application` | Launch an app (via Terminator), or find it if already open; returns its live tree |
+| `click_element` | Click / open / select / toggle **a ref**. Background |
+| `type_text` | Set a field's text by ref (background, read back to confirm); or keystrokes to a window |
+| `press_key` | Key combos — `Enter`, `Ctrl+S`. Foreground tier |
+
+Action tools return the engine's verdict first, then what changed. The model
+never writes a selector. `@mediar-ai/terminator` is used only to launch apps.
 
 **Pre-attached screen summary:** a small `[Screen context] Focused: X · Open: …`
 block is stapled onto every user message, so the model knows what's open without
-spending a tool call to ask.
+spending a tool call to ask. Built from the engine's live window list.
 
 **History pruning** (`transformContext`): UIA tree dumps are enormous, so once
 history passes ~60k tokens the oldest tool results get replaced with placeholders.
@@ -103,18 +148,23 @@ Without this, a few questions in a row would 429.
 The body. Rust side in `src-tauri/src/` — `lib.rs` (commands), `chat.rs`,
 `pi_agent.rs`. Frontend IPC wrappers in `src/lib/tauri.ts`.
 
-**Only one view is actually wired to the backend: `Widget.svelte`** — and it's a
-developer test panel (LLM settings, memory-sync readout, two prompt boxes), not a
-product surface. Hub, Chat, Brain, Rewind and Settings are designed shells
-rendering hardcoded mock data. `plans/03-live-chat.md` starts connecting them.
+**Two views are wired to the backend.**
 
-**Agent responses don't stream to the UI.** `pi_agent.rs` buffers the whole SSE
-body and keeps only the final message; every `agent_event` is discarded. Also
-plan 03.
+- **`Chat.svelte`** — the product surface and the default view. It connects to
+  the agent service directly (`src/lib/agent/client.ts`, SSE over `fetch`) and
+  draws a live action feed: one row per step, coloured by the engine's verdict,
+  marked "background" or "took focus". Pure logic lives in
+  `src/lib/agent/turn.ts` (events → transcript) and `sse.ts`, both unit-tested.
+- **`Widget.svelte`** — the developer test panel, unchanged. It still goes
+  through the `agent_chat` command, which buffers the whole response.
 
-It owns both subprocesses: starts and stops the engine, spawns the Node agent and
-discovers its port from stdout, shuts the agent down gracefully via
-`POST /shutdown` with a force-kill fallback, and kills orphans on exit.
+Hub, Brain, Rewind and Settings are designed shells rendering hardcoded mock
+data.
+
+The app owns both subprocesses and **starts them on launch**
+(`src/lib/agent/session.ts`): starts the engine, spawns the Node agent and
+discovers its port from stdout. On exit it stops the engine and shuts the agent
+down gracefully via `POST /shutdown` with a force-kill fallback.
 
 ---
 
@@ -157,7 +207,7 @@ literally means "right now". HTTP is 100-300ms.
 
 | Project | What we took |
 |---|---|
-| **Terminator** (mediar.ai) | Same UIA stack. One-line-per-node compact format, `maxDepth` caps, index refs for scoping, diff-after-action instead of re-dumping |
+| **Terminator** (mediar.ai) | Same UIA stack. One-line-per-node compact format, `maxDepth` caps, index refs for scoping, diff-after-action instead of re-dumping. Was the action layer until Nov 2026; now only launches apps |
 | **OpenClaw** | Compact text trees with short refs, hard char caps plus a truncation marker, and the sliding-window history pruner we copied |
 | **Screenpipe** | "Retrieve, don't dump" — return the top-N searched rows, not the whole screen. The model for `search_memory` |
 

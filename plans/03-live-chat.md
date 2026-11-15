@@ -5,7 +5,7 @@
 > developer test panel. After this, you talk to the agent in the actual product
 > and **watch each step as it happens** instead of waiting in silence for a blob.
 
-**Status:** step 1 built then **reverted at 🟡 checkpoint 1** (Sept 19) — not because it failed, but to establish a clean baseline first; see *Checkpoint 1 log* below · **Depends on:** [01](01-action-layer.md) (the tools), [02](02-live-read.md) (fresh reads) · **Unlocks:** judgeable action-layer work; the live action feed the README promises; every proactive feature later
+**Status:** ✅ the goal — a real Chat with a live feed — shipped Nov 2026 by the other route this plan's parking note suggested: Chat has its own SSE connection to the agent and `pi_agent.rs` was not changed (see [`docs/fable-run.md`](../docs/fable-run.md)). History: step 1 built then **reverted at 🟡 checkpoint 1** (Sept 19) — not because it failed, but to establish a clean baseline first; see *Checkpoint 1 log* below · **Depends on:** [01](01-action-layer.md) (the tools), [02](02-live-read.md) (fresh reads) · **Unlocks:** judgeable action-layer work; the live action feed the README promises; every proactive feature later
 
 ---
 
