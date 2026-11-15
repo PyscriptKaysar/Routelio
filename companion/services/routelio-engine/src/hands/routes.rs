@@ -62,7 +62,10 @@ async fn snapshot(
             captured_at: chrono::Utc::now().to_rfc3339(),
             took_ms: s.took_ms,
         })),
-        Err(e) => Err(failure(StatusCode::NOT_FOUND, e)),
+        // Reason: 409 vs 404 lets the agent tell "that name fits several
+        // windows" from "no such window" without parsing the sentence.
+        Err(e) if e.ambiguous => Err(failure(StatusCode::CONFLICT, e.message)),
+        Err(e) => Err(failure(StatusCode::NOT_FOUND, e.message)),
     }
 }
 

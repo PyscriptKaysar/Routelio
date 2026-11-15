@@ -4,17 +4,19 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests/fixtures/test-form.ps1
 #
-# The window title is "Routelio Test Form". Close it to exit.
+# The window title is "Routelio Test Form" (override with -Title). Close it to exit.
+
+param([string]$Title = 'Routelio Test Form', [int]$X = 60)
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Routelio Test Form'
+$form.Text = $Title
 $form.Size = New-Object System.Drawing.Size(460, 520)
 $form.StartPosition = 'Manual'
-$form.Location = New-Object System.Drawing.Point(60, 60)
+$form.Location = New-Object System.Drawing.Point($X, 60)
 
 function Add-Label($text, $y) {
     $l = New-Object System.Windows.Forms.Label

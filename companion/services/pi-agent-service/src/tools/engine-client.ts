@@ -1,0 +1,166 @@
+/**
+ * Client for the Routelio engine's HTTP API (port 3041).
+ *
+ * Reason: the engine is both the eyes (/snapshot) and the hands (/act, /keys).
+ * Every tool that sees live or acts goes through here, so there is one place
+ * that knows the engine's address, timeouts, and what "engine not running"
+ * looks like.
+ */
+
+import type { RawUiaNode } from "./screen-utils.js";
+
+const ENGINE_URL = process.env.ROUTELIO_ENGINE_URL ?? "http://127.0.0.1:3041";
+
+// Reason: a VS Code tree takes ~5s to walk, and an action walks the window
+// before and after. Generous, but never unbounded — a wedged engine must not
+// hang the conversation.
+const SNAPSHOT_TIMEOUT_MS = 15_000;
+const ACT_TIMEOUT_MS = 30_000;
+
+export interface Snapshot {
+	windowName: string;
+	appName: string | null;
+	hwnd: number;
+	tree: RawUiaNode;
+	capturedAt: string;
+	tookMs: number;
+}
+
+/**
+ * The engine's verdict on one action. See `hands/act.rs`.
+ *
+ * - ok:          delivered, and the expected effect (or a change) was observed
+ * - unconfirmed: delivered, window changed, but not in the expected way
+ * - sent:        keys delivered; nothing visible changed (can be normal)
+ * - no_change:   delivered, and the window is exactly as it was
+ * - refused:     NOT attempted — disabled, read-only, stale ref, user is busy
+ * - failed:      attempted and errored (or the engine is unreachable)
+ */
+export type ActStatus = "ok" | "unconfirmed" | "sent" | "no_change" | "refused" | "failed";
+
+export interface ActChanges {
+	added: string[];
+	removed: string[];
+	changed: string[];
+	omitted: number;
+}
+
+export interface ActResult {
+	status: ActStatus;
+	summary: string;
+	method: string | null;
+	/** True when the real keyboard/mouse and the foreground were used. */
+	foreground: boolean;
+	target: string | null;
+	window: string | null;
+	changes: ActChanges;
+	tookMs: number;
+}
+
+export type ActionKind =
+	| "click"
+	| "open"
+	| "right_click"
+	| "expand"
+	| "collapse"
+	| "select"
+	| "toggle"
+	| "set_text";
+
+export type SnapshotOutcome =
+	| { ok: true; snapshot: Snapshot }
+	/** `ambiguous`: the name fits several open windows (vs. none, or the engine is down). */
+	| { ok: false; error: string; ambiguous: boolean };
+
+const ENGINE_DOWN =
+	"The Routelio engine isn't reachable, so nothing was done. It starts when Watch is turned on in the app.";
+
+function signalWith(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+	const timeout = AbortSignal.timeout(timeoutMs);
+	return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+async function post(path: string, body: unknown, timeoutMs: number, signal?: AbortSignal): Promise<Response> {
+	return fetch(`${ENGINE_URL}${path}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+		signal: signalWith(timeoutMs, signal),
+	});
+}
+
+/** A result for an action that never reached the engine. */
+export function notDone(summary: string, status: ActStatus = "failed"): ActResult {
+	return {
+		status,
+		summary,
+		method: null,
+		foreground: false,
+		target: null,
+		window: null,
+		changes: { added: [], removed: [], changed: [], omitted: 0 },
+		tookMs: 0,
+	};
+}
+
+/** Live tree of a window, every node carrying a ref the hands can act on. */
+export async function snapshot(window: string, signal?: AbortSignal): Promise<SnapshotOutcome> {
+	try {
+		const res = await post("/snapshot", { window }, SNAPSHOT_TIMEOUT_MS, signal);
+		if (!res.ok) {
+			// Reason: the engine's 404 body names the windows that ARE open —
+			// pass it through so the model can pick the right one.
+			const body = (await res.json().catch(() => null)) as { error?: string } | null;
+			return { ok: false, error: body?.error ?? `engine returned ${res.status}`, ambiguous: res.status === 409 };
+		}
+		return { ok: true, snapshot: (await res.json()) as Snapshot };
+	} catch (err) {
+		if (signal?.aborted) throw err;
+		return { ok: false, error: ENGINE_DOWN, ambiguous: false };
+	}
+}
+
+async function actRequest(path: string, body: unknown, signal?: AbortSignal): Promise<ActResult> {
+	try {
+		const res = await post(path, body, ACT_TIMEOUT_MS, signal);
+		if (!res.ok) {
+			const text = await res.text().catch(() => "");
+			return notDone(`The engine rejected the request (${res.status}): ${text.slice(0, 200)}`);
+		}
+		return (await res.json()) as ActResult;
+	} catch (err) {
+		if (signal?.aborted) throw err;
+		return notDone(ENGINE_DOWN);
+	}
+}
+
+/** Act on a ref from a live snapshot. */
+export function act(
+	ref: string,
+	action: ActionKind,
+	opts: { text?: string; replace?: boolean } = {},
+	signal?: AbortSignal,
+): Promise<ActResult> {
+	return actRequest("/act", { ref, action, ...opts }, signal);
+}
+
+/** A key combo or raw text to a window's focused control (foreground tier). */
+export function sendKeys(
+	window: string,
+	input: { keys: string } | { text: string },
+	signal?: AbortSignal,
+): Promise<ActResult> {
+	return actRequest("/keys", { window, ...input }, signal);
+}
+
+/**
+ * Give back a foreground the engine is still borrowing (e.g. it kept a menu
+ * open). Called when a task ends; never throws — it's cleanup.
+ */
+export async function releaseForeground(): Promise<void> {
+	try {
+		await post("/release", {}, 3_000);
+	} catch {
+		// Engine not running — nothing was borrowed.
+	}
+}

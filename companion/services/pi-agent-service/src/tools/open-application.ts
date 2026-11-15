@@ -1,136 +1,151 @@
 /**
- * Open Application tool — launch or activate a desktop application
+ * Open Application — launch an app, or find it if it's already open.
  *
- * Reason: LLMs were trying Win key → type → Enter to open apps, which fails
- * because focus stays on Routelio. This tool uses Terminator's native
- * openApplication/activateApplication APIs which work reliably.
+ * Reason: launching is the one job still done through Terminator (it knows
+ * how to resolve "Calculator" or "Word" to a real app, including Store apps).
+ * Everything after the launch goes through the engine: "it opened" is only
+ * claimed once the engine can actually read the new window, and the result
+ * carries that window's refs so the next action needs no extra look.
+ *
+ * An app that is already open is NOT pulled to the front — actions work in
+ * the background, so there's no reason to take the user's focus.
  */
 
 import { Type, type Static } from "@sinclair/typebox";
 import type { AgentTool, AgentToolResult } from "@mariozechner/pi-agent-core";
 // @ts-ignore — Terminator is a CJS native module
 import { Desktop } from "@mediar-ai/terminator";
-import { getTargetedConfirmation } from "./screen-utils.js";
+import { snapshot, type Snapshot } from "./engine-client.js";
+import { renderTree } from "./screen-utils.js";
+import type { ActionDetails } from "./action-format.js";
 
 const OpenApplicationParams = Type.Object({
-    name: Type.String({
-        description:
-            "Name of the application to open. Use common names like " +
-            '"Calculator", "Notepad", "Chrome", "Microsoft Edge", "File Explorer", ' +
-            '"Word", "Excel", "PowerPoint", "Terminal", "Settings". ' +
-            "If the app is already running, it will be brought to the foreground.",
-    }),
+	name: Type.String({
+		description:
+			'Name of the application, as a person would say it: "Calculator", "Notepad", "Chrome", ' +
+			'"Microsoft Edge", "File Explorer", "Word", "Excel", "Settings".',
+	}),
 });
 
 type OpenApplicationParams = Static<typeof OpenApplicationParams>;
 
-interface OpenApplicationDetails {
-    name: string;
-    action: "opened" | "activated" | "error";
-    windowName?: string;
-}
+// Reason: a first look at a freshly opened app only needs enough of the tree
+// to start acting; the model can read the full window if it needs more.
+const TREE_CHARS = 15_000;
+const WINDOW_WAIT_MS = 7_000;
+const POLL_MS = 400;
 
-// Singleton Desktop instance
 let desktop: InstanceType<typeof Desktop> | null = null;
 function getDesktop(): InstanceType<typeof Desktop> {
-    if (!desktop) {
-        desktop = new Desktop();
-    }
-    return desktop;
+	if (!desktop) desktop = new Desktop();
+	return desktop;
 }
 
-export const openApplication: AgentTool<typeof OpenApplicationParams, OpenApplicationDetails> = {
-    name: "open_application",
-    label: "Open Application",
-    description:
-        "Open or activate a desktop application. If the app is already running, " +
-        "it will be brought to the foreground. Use this instead of trying to open " +
-        "apps via keyboard shortcuts (Win key, etc.).",
-    parameters: OpenApplicationParams,
+function describe(snap: Snapshot): string {
+	return [
+		`**Window**: ${snap.windowName}`,
+		"**UI Tree** (live — every element has a ref after #):",
+		renderTree(snap.tree, TREE_CHARS),
+	].join("\n");
+}
 
-    async execute(toolCallId, params, signal) {
-        if (signal?.aborted) throw new Error("Operation aborted");
+function result(
+	name: string,
+	status: ActionDetails["status"],
+	summary: string,
+	body: string | null,
+	window: string | null,
+	foreground: boolean,
+): AgentToolResult<ActionDetails> {
+	return {
+		content: [{ type: "text" as const, text: body ? `${summary}\n\n${body}` : summary }],
+		details: {
+			kind: "action",
+			label: `Open ${name}`,
+			status,
+			summary,
+			method: status === "failed" ? null : "launch",
+			foreground,
+			target: null,
+			window,
+			changes: [],
+			tookMs: 0,
+		},
+	};
+}
 
-        const d = getDesktop();
+export const openApplication: AgentTool<typeof OpenApplicationParams, ActionDetails> = {
+	name: "open_application",
+	label: "Open Application",
+	description:
+		"Open a desktop application, or locate it if it is already running. Returns the app window's live UI tree " +
+		"with refs, so you can act on it straight away. An app that is already open is left where it is (not " +
+		"brought to the front). Never open apps with the Win key or by typing into Start.",
+	parameters: OpenApplicationParams,
 
-        try {
-            // Check if app is already running
-            const apps = d.applications();
-            const existing = apps.find(
-                (a: any) =>
-                    a
-                        .name()
-                        ?.toLowerCase()
-                        .includes(params.name.toLowerCase()),
-            );
+	async execute(_toolCallId, params, signal) {
+		if (signal?.aborted) throw new Error("Operation aborted");
 
-            if (existing) {
-                // App is running — activate (bring to foreground)
-                d.activateApplication(params.name);
+		const existing = await snapshot(params.name, signal);
+		if (existing.ok) {
+			return result(
+				params.name,
+				"ok",
+				`"${params.name}" is already open ("${existing.snapshot.windowName}"). It was left where it is — you can act on it in the background.`,
+				describe(existing.snapshot),
+				existing.snapshot.windowName,
+				false,
+			);
+		}
 
-                // Brief delay so UIA tree refreshes
-                await new Promise((r) => setTimeout(r, 500));
-                const confirmation = getTargetedConfirmation(params.name);
+		// Reason: "several windows fit that name" is not "the app isn't open".
+		// Launching here would start a duplicate and then act on a coin-flip.
+		if (existing.ambiguous) {
+			return result(params.name, "refused", `REFUSED — nothing was opened. ${existing.error}`, null, null, false);
+		}
 
-                const responseParts = [
-                    `"${params.name}" is already running — brought to foreground.`,
-                ];
-                if (confirmation) {
-                    responseParts.push("", "Current screen state:", confirmation);
-                }
+		try {
+			getDesktop().openApplication(params.name, false, false);
+		} catch (err) {
+			const reason = err instanceof Error ? err.message : String(err);
+			return result(
+				params.name,
+				"failed",
+				`FAILED to open "${params.name}": ${reason}. Nothing was opened — check the application name.`,
+				null,
+				null,
+				false,
+			);
+		}
 
-                return {
-                    content: [{ type: "text" as const, text: responseParts.join("\n") }],
-                    details: {
-                        name: params.name,
-                        action: "activated",
-                        windowName: existing.name?.() ?? undefined,
-                    },
-                };
-            }
+		// Reason: "opened" is only true once the window exists and can be read.
+		const deadline = Date.now() + WINDOW_WAIT_MS;
+		let lastError = "";
+		while (Date.now() < deadline) {
+			if (signal?.aborted) throw new Error("Operation aborted");
+			await new Promise((r) => setTimeout(r, POLL_MS));
+			const opened = await snapshot(params.name, signal);
+			if (opened.ok) {
+				return result(
+					params.name,
+					"ok",
+					`Opened "${params.name}" — its window "${opened.snapshot.windowName}" is up. (A new window takes the foreground; that is Windows' behaviour.)`,
+					describe(opened.snapshot),
+					opened.snapshot.windowName,
+					true,
+				);
+			}
+			lastError = opened.error;
+		}
 
-            // App is not running — open it
-            const element = d.openApplication(params.name, false, false);
-
-            // Activate to ensure it's in the foreground
-            try {
-                d.activateApplication(params.name);
-            } catch {
-                // Best-effort activation — app might need a moment to initialize
-            }
-
-            // Brief delay so the app finishes launching and UIA tree refreshes
-            await new Promise((r) => setTimeout(r, 1000));
-            const confirmation = getTargetedConfirmation(params.name);
-
-            const responseParts = [
-                `Opened "${params.name}" successfully.`,
-            ];
-            if (confirmation) {
-                responseParts.push("", "Current screen state:", confirmation);
-            }
-
-            return {
-                content: [{ type: "text" as const, text: responseParts.join("\n") }],
-                details: {
-                    name: params.name,
-                    action: "opened",
-                    windowName: element.name?.() ?? undefined,
-                },
-            };
-        } catch (err: any) {
-            return {
-                content: [
-                    {
-                        type: "text" as const,
-                        text: `Failed to open "${params.name}": ${err.message}. Make sure the application name is correct.`,
-                    },
-                ],
-                details: {
-                    name: params.name,
-                    action: "error",
-                },
-            };
-        }
-    },
+		return result(
+			params.name,
+			"unconfirmed",
+			`UNCONFIRMED: the launch command for "${params.name}" was accepted, but no window matching that name appeared within ${WINDOW_WAIT_MS / 1000}s. ` +
+				`Do not assume it is open. ${lastError}`,
+			null,
+			null,
+			true,
+		);
+	},
 };

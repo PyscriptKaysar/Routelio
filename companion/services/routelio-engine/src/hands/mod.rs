@@ -19,6 +19,7 @@ pub mod keys;
 pub mod routes;
 pub mod snapshot;
 pub mod strategy;
+pub mod window;
 
 use std::sync::mpsc;
 
@@ -29,12 +30,13 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use act::{ActRequest, ActResult, KeyInput, Status};
 use input::FocusLoan;
 use snapshot::{Registry, Snapshot};
+use window::Found;
 
 enum Job {
     Snapshot {
         window: String,
         max_depth: Option<usize>,
-        reply: oneshot::Sender<Result<Snapshot, String>>,
+        reply: oneshot::Sender<Result<Snapshot, LookError>>,
     },
     Act {
         req: ActRequest,
@@ -50,19 +52,17 @@ enum Job {
     },
 }
 
+/// Why a window couldn't be looked at.
+pub struct LookError {
+    /// Several windows matched the name (as opposed to none, or a read error).
+    pub ambiguous: bool,
+    pub message: String,
+}
+
 /// Handle to the hands thread. Cheap to clone; shared with every HTTP handler.
 #[derive(Clone)]
 pub struct Hands {
     tx: mpsc::Sender<Job>,
-}
-
-fn no_such_window(wanted: &str) -> String {
-    let mut open: Vec<String> = input::visible_windows().into_iter().map(|(_, t)| t).collect();
-    open.truncate(15);
-    // Reason: name what IS open. "Not found" alone made the model give up
-    // ("I can't see a PowerShell window") when the window was right there
-    // under a slightly different title.
-    format!("No open window matches \"{wanted}\". Open windows: {}", open.join(" | "))
 }
 
 fn run(rx: mpsc::Receiver<Job>) {
@@ -76,9 +76,11 @@ fn run(rx: mpsc::Receiver<Job>) {
     for job in rx {
         match job {
             Job::Snapshot { window, max_depth, reply } => {
-                let result = match snapshot::find_window(&window) {
-                    Some((hwnd, _)) => registry.snapshot(hwnd, max_depth),
-                    None => Err(no_such_window(&window)),
+                let result = match window::find(&window) {
+                    Found::Window(hwnd, _) => registry
+                        .snapshot(hwnd, max_depth)
+                        .map_err(|message| LookError { ambiguous: false, message }),
+                    Found::Problem { ambiguous, message } => Err(LookError { ambiguous, message }),
                 };
                 let _ = reply.send(result);
             }
@@ -88,9 +90,9 @@ fn run(rx: mpsc::Receiver<Job>) {
                 let _ = reply.send(result);
             }
             Job::Keys { window, what, reply } => {
-                let result = match snapshot::find_window(&window) {
-                    Some((hwnd, _)) => act::send_keys(&mut registry, &mut loan, hwnd, what),
-                    None => ActResult::stopped(Status::Refused, no_such_window(&window), None, None),
+                let result = match window::find(&window) {
+                    Found::Window(hwnd, _) => act::send_keys(&mut registry, &mut loan, hwnd, what),
+                    Found::Problem { message, .. } => ActResult::stopped(Status::Refused, message, None, None),
                 };
                 info!("keys -> {:?}: {}", result.status, result.summary);
                 let _ = reply.send(result);
@@ -121,9 +123,11 @@ impl Hands {
         rx.await.map_err(|_| "the hands thread dropped the request".to_string())
     }
 
-    pub async fn snapshot(&self, window: String, max_depth: Option<usize>) -> Result<Snapshot, String> {
+    pub async fn snapshot(&self, window: String, max_depth: Option<usize>) -> Result<Snapshot, LookError> {
         let (reply, rx) = oneshot::channel();
-        self.ask(Job::Snapshot { window, max_depth, reply }, rx).await?
+        self.ask(Job::Snapshot { window, max_depth, reply }, rx)
+            .await
+            .map_err(|message| LookError { ambiguous: false, message })?
     }
 
     pub async fn act(&self, req: ActRequest) -> Result<ActResult, String> {

@@ -1,172 +1,77 @@
 /**
- * Click Element tool — click a UI element using Terminator SDK
+ * Click Element — operate a control by its ref.
  *
- * Reason: Uses @mediar-ai/terminator's locator API to find and click
- * elements by selector (name, role, etc.). The LLM constructs selectors
- * from the UIA tree it already sees via get_screen_context.
+ * Reason: this used to take a selector string the model wrote from memory
+ * ("name:Save && role:Button") and hand it to Terminator, which re-searched
+ * the screen, moved the real cursor, and returned "clicked" whether or not
+ * anything happened. Now it takes the ref the model was shown in a live read;
+ * the engine operates that exact control through a UIA pattern (no mouse, no
+ * focus) and reports what changed. See `routelio-engine/src/hands/`.
  */
 
 import { Type, type Static } from "@sinclair/typebox";
-import type { AgentTool, AgentToolResult } from "@mariozechner/pi-agent-core";
-// @ts-ignore — Terminator is a CJS native module, TS can't resolve types in ESM
-import { Desktop } from "@mediar-ai/terminator";
-import { getTargetedConfirmation, extractNameFromSelector } from "./screen-utils.js";
+import type { AgentTool } from "@mariozechner/pi-agent-core";
+import { act, type ActionKind } from "./engine-client.js";
+import { toToolResult, targetName, type ActionDetails } from "./action-format.js";
 
 const ClickElementParams = Type.Object({
-    selector: Type.String({
-        description:
-            'Terminator selector to find the element. Use "name:TEXT" to match by name, "role:ROLE" to match by role. ' +
-            'Combine with "&&" for AND: "name:Save && role:Button". Use "||" for OR: "role:Button || role:MenuItem". ' +
-            'Examples: "name:File", "name:Seven && role:Button", "role:MenuItem && name:Edit".',
-    }),
-    windowName: Type.Optional(
-        Type.String({
-            description:
-                "Window name to scope the search to. If omitted, searches all windows. Use this when multiple windows have similar elements.",
-        }),
-    ),
-    clickType: Type.Optional(
-        Type.Union(
-            [
-                Type.Literal("left"),
-                Type.Literal("double"),
-                Type.Literal("right"),
-            ],
-            {
-                description:
-                    'Type of click: "left" (default), "double", or "right".',
-            },
-        ),
-    ),
+	ref: Type.String({
+		description:
+			'The element\'s ref, exactly as shown after "#" in a LIVE get_screen_context result or in a previous ' +
+			'action\'s "what changed" list — e.g. "e12". Refs do not exist in stored (non-live) reads.',
+	}),
+	action: Type.Optional(
+		Type.Union(
+			[
+				Type.Literal("click"),
+				Type.Literal("open"),
+				Type.Literal("right_click"),
+				Type.Literal("expand"),
+				Type.Literal("collapse"),
+				Type.Literal("select"),
+				Type.Literal("toggle"),
+			],
+			{
+				description:
+					'"click" (default) does what a single click would: press a button, tick a checkbox, select a ' +
+					'list row or tab, open a menu. "open" is a double-click: open a file or folder, follow a link. ' +
+					'"right_click" opens the context menu. The others force one specific behaviour.',
+			},
+		),
+	),
 });
 
 type ClickElementParams = Static<typeof ClickElementParams>;
 
-interface ClickElementDetails {
-    selector: string;
-    windowName?: string;
-    clickType: string;
-    method: string;
-    coordinates?: { x: number; y: number };
-}
+const VERB: Record<string, string> = {
+	click: "Click",
+	open: "Open",
+	right_click: "Right-click",
+	expand: "Expand",
+	collapse: "Collapse",
+	select: "Select",
+	toggle: "Toggle",
+};
 
-// Singleton Desktop instance — reused across all tool calls
-let desktop: InstanceType<typeof Desktop> | null = null;
-function getDesktop(): InstanceType<typeof Desktop> {
-    if (!desktop) {
-        desktop = new Desktop();
-    }
-    return desktop;
-}
+export const clickElement: AgentTool<typeof ClickElementParams, ActionDetails> = {
+	name: "click_element",
+	label: "Click Element",
+	description:
+		"Click / open / select / toggle a UI element by its ref. Works on windows in the BACKGROUND — it does not " +
+		"move the user's mouse or take focus. Get refs from get_screen_context with live: true. " +
+		"The result states whether the click had an effect and lists what changed in the window; " +
+		"elements marked (disabled) are refused, not clicked.",
+	parameters: ClickElementParams,
 
-export const clickElement: AgentTool<
-    typeof ClickElementParams,
-    ClickElementDetails
-> = {
-    name: "click_element",
-    label: "Click Element",
-    description:
-        "Click a UI element on the screen. First use get_screen_context to see what elements are available, " +
-        "then construct a selector to target the element you want to click. " +
-        'Common selectors: "name:Save" (by name), "role:Button && name:OK" (by role+name), "name:File && role:MenuItem" (menu items).',
-    parameters: ClickElementParams,
+	async execute(_toolCallId, params, signal) {
+		if (signal?.aborted) throw new Error("Operation aborted");
 
-    async execute(toolCallId, params, signal) {
-        if (signal?.aborted) throw new Error("Operation aborted");
+		const action: ActionKind = params.action ?? "click";
+		const result = await act(params.ref, action, {}, signal);
 
-        const d = getDesktop();
-        const clickTypeMap: Record<string, string> = {
-            left: "Left",
-            double: "Double",
-            right: "Right",
-        };
-        const clickType = clickTypeMap[params.clickType ?? "left"] ?? "Left";
-
-        try {
-            // Find the target element — scope to window if provided
-            let root: any;
-            if (params.windowName) {
-                const apps = d.applications();
-                root = apps.find(
-                    (a: any) =>
-                        a
-                            .name()
-                            ?.toLowerCase()
-                            .includes(params.windowName!.toLowerCase()),
-                );
-                if (!root) {
-                    return {
-                        content: [
-                            {
-                                type: "text" as const,
-                                text: `Could not find window matching "${params.windowName}". Use list_windows to see available windows.`,
-                            },
-                        ],
-                        details: {
-                            selector: params.selector,
-                            windowName: params.windowName,
-                            clickType,
-                            method: "not_found",
-                        },
-                    };
-                }
-            } else {
-                root = d;
-            }
-
-            // Locate and click
-            const element = await root.locator(params.selector).first(5000);
-            const result = await element.click({
-                clickType,
-                highlightBeforeAction: false,
-            });
-
-            const details: ClickElementDetails = {
-                selector: params.selector,
-                windowName: params.windowName,
-                clickType,
-                method: result.method ?? "unknown",
-                coordinates: result.coordinates
-                    ? { x: result.coordinates.x, y: result.coordinates.y }
-                    : undefined,
-            };
-
-            // Brief delay then read UIA tree for confirmation
-            await new Promise((r) => setTimeout(r, 300));
-            const elementName = extractNameFromSelector(params.selector);
-            const confirmation = getTargetedConfirmation(params.windowName, elementName ?? undefined);
-
-            const responseParts = [
-                `Clicked "${params.selector}" via ${details.method}${details.coordinates ? ` at (${details.coordinates.x}, ${details.coordinates.y})` : ""}.`,
-            ];
-            if (confirmation) {
-                responseParts.push("", "Current screen state:", confirmation);
-            }
-
-            return {
-                content: [
-                    {
-                        type: "text" as const,
-                        text: responseParts.join("\n"),
-                    },
-                ],
-                details,
-            };
-        } catch (err: any) {
-            return {
-                content: [
-                    {
-                        type: "text" as const,
-                        text: `Failed to click "${params.selector}": ${err.message}. Try using get_screen_context to verify the element exists and check the selector.`,
-                    },
-                ],
-                details: {
-                    selector: params.selector,
-                    windowName: params.windowName,
-                    clickType,
-                    method: "error",
-                },
-            };
-        }
-    },
+		const verb = VERB[action] ?? "Click";
+		const name = targetName(result.target);
+		const label = name ? `${verb} "${name}"` : `${verb} ${params.ref}`;
+		return toToolResult(`${action} ${params.ref}`, label, result);
+	},
 };

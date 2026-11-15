@@ -1,254 +1,91 @@
 /**
- * Type Text tool — type text into a UI element or the focused element
+ * Type Text — put text into a field.
  *
- * Reason: Uses @mediar-ai/terminator to simulate keyboard input.
- * Can target a specific element by selector, or type into whatever is focused.
- * Supports clipboard paste for speed/accuracy with special characters.
+ * Reason: with a ref, the engine sets the field's value directly (no focus,
+ * no keystrokes) and then reads the field back to confirm it holds the text.
+ * Without a ref there is no field to check, so it falls back to real
+ * keystrokes into whatever is focused in the named window — the foreground
+ * tier, reported as such.
  */
 
 import { Type, type Static } from "@sinclair/typebox";
-import type { AgentTool, AgentToolResult } from "@mariozechner/pi-agent-core";
-// @ts-ignore — Terminator is a CJS native module
-import { Desktop } from "@mediar-ai/terminator";
-import { getTargetedConfirmation, extractNameFromSelector } from "./screen-utils.js";
+import type { AgentTool } from "@mariozechner/pi-agent-core";
+import { act, notDone, sendKeys } from "./engine-client.js";
+import { toToolResult, targetName, type ActionDetails } from "./action-format.js";
 
 const TypeTextParams = Type.Object({
-    text: Type.String({
-        description: "The text to type.",
-    }),
-    selector: Type.Optional(
-        Type.String({
-            description:
-                "Terminator selector of the element to type into. If omitted, types into the currently focused element. " +
-                'Examples: "role:Edit", "name:Search && role:Edit", "role:Document".',
-        }),
-    ),
-    windowName: Type.Optional(
-        Type.String({
-            description:
-                "Window name to target. ALWAYS provide this so actions go to the correct app, not Routelio. " +
-                "Use the app name from list_windows (e.g. 'Calculator', 'Notepad', 'Chrome').",
-        }),
-    ),
-    useClipboard: Type.Optional(
-        Type.Boolean({
-            description:
-                "If true, paste text via clipboard (faster, handles special characters). Default: false (simulates keystrokes).",
-        }),
-    ),
-    clearFirst: Type.Optional(
-        Type.Boolean({
-            description:
-                "If true, clear existing text before typing (Ctrl+A then type). Default: false.",
-        }),
-    ),
+	text: Type.String({ description: "The text to enter." }),
+	ref: Type.Optional(
+		Type.String({
+			description:
+				'Ref of the field to fill, e.g. "e12" (from a LIVE get_screen_context). ALWAYS pass this when the ' +
+				"field is in the tree — it works in the background and the result is verified.",
+		}),
+	),
+	replace: Type.Optional(
+		Type.Boolean({
+			description:
+				"With a ref: true REPLACES the field's whole content (use for form fields, search boxes, " +
+				"address bars, dropdown values). Default false APPENDS to what is already there — the safe " +
+				"choice for documents, since it can't erase the user's work.",
+		}),
+	),
+	window: Type.Optional(
+		Type.String({
+			description:
+				"Only when there is NO ref: the window whose currently focused control should receive real " +
+				"keystrokes. This briefly brings that window to the front.",
+		}),
+	),
 });
 
 type TypeTextParams = Static<typeof TypeTextParams>;
 
-interface TypeTextDetails {
-    textLength: number;
-    selector?: string;
-    windowName?: string;
-    useClipboard: boolean;
-    clearFirst: boolean;
-    success: boolean;
+function preview(text: string): string {
+	const flat = text.replace(/\s+/g, " ").trim();
+	return flat.length > 40 ? `${flat.slice(0, 37)}…` : flat;
 }
 
-// Singleton Desktop instance
-let desktop: InstanceType<typeof Desktop> | null = null;
-function getDesktop(): InstanceType<typeof Desktop> {
-    if (!desktop) {
-        desktop = new Desktop();
-    }
-    return desktop;
-}
+export const typeText: AgentTool<typeof TypeTextParams, ActionDetails> = {
+	name: "type_text",
+	label: "Type Text",
+	description:
+		"Enter text into a field. Pass the field's ref (from get_screen_context with live: true): the text is set " +
+		"directly in the BACKGROUND and the field is read back to confirm it. replace: true overwrites the field; " +
+		"the default appends. Without a ref, pass window to send real keystrokes to that window's focused control " +
+		"(brings it to the front; the result can't be verified against a field).",
+	parameters: TypeTextParams,
 
-export const typeText: AgentTool<typeof TypeTextParams, TypeTextDetails> = {
-    name: "type_text",
-    label: "Type Text",
-    description:
-        "Type text into a UI element or the currently focused element. " +
-        "If a selector is provided, the element will be found and focused first. " +
-        "Use clearFirst to replace existing text. Use useClipboard for special characters or long text.",
-    parameters: TypeTextParams,
+	async execute(_toolCallId, params, signal) {
+		if (signal?.aborted) throw new Error("Operation aborted");
 
-    async execute(toolCallId, params, signal) {
-        if (signal?.aborted) throw new Error("Operation aborted");
+		if (params.ref) {
+			const result = await act(
+				params.ref,
+				"set_text",
+				{ text: params.text, replace: params.replace ?? false },
+				signal,
+			);
+			const name = targetName(result.target);
+			const label = `Type "${preview(params.text)}"${name ? ` into "${name}"` : ""}`;
+			return toToolResult(`type_text into ${params.ref}`, label, result);
+		}
 
-        const d = getDesktop();
+		if (!params.window) {
+			// Reason: no ref and no window means "type wherever" — on a live
+			// desktop that is the user's own foreground app. Never guess.
+			const result = notDone(
+				"Not done: type_text needs either a ref (preferred) or a window. Read the window with live: true to get the field's ref.",
+				"refused",
+			);
+			return toToolResult("type_text", `Type "${preview(params.text)}"`, result);
+		}
 
-        try {
-            if (params.selector) {
-                // Find the target element
-                let root: any;
-                if (params.windowName) {
-                    const apps = d.applications();
-                    root = apps.find(
-                        (a: any) =>
-                            a
-                                .name()
-                                ?.toLowerCase()
-                                .includes(params.windowName!.toLowerCase()),
-                    );
-                    if (!root) {
-                        return {
-                            content: [
-                                {
-                                    type: "text" as const,
-                                    text: `Could not find window matching "${params.windowName}". Use list_windows to see available windows.`,
-                                },
-                            ],
-                            details: {
-                                textLength: params.text.length,
-                                selector: params.selector,
-                                windowName: params.windowName,
-                                useClipboard: params.useClipboard ?? false,
-                                clearFirst: params.clearFirst ?? false,
-                                success: false,
-                            },
-                        };
-                    }
-                } else {
-                    root = d;
-                }
-
-                const element = await root
-                    .locator(params.selector)
-                    .first(5000);
-                const result = await element.typeText(params.text, {
-                    clearBeforeTyping: params.clearFirst ?? false,
-                    useClipboard: params.useClipboard ?? false,
-                    highlightBeforeAction: false,
-                    restoreFocus: false, // Keep focus on target app, don't steal back to Routelio
-                });
-
-                // Post-action confirmation
-                await new Promise((r) => setTimeout(r, 300));
-                const elementName = extractNameFromSelector(params.selector!);
-                const confirmation = getTargetedConfirmation(params.windowName, elementName ?? undefined);
-
-                const responseParts = [
-                    `Typed ${params.text.length} characters into "${params.selector}".`,
-                ];
-                if (confirmation) {
-                    responseParts.push("", "Current screen state:", confirmation);
-                }
-
-                return {
-                    content: [
-                        {
-                            type: "text" as const,
-                            text: responseParts.join("\n"),
-                        },
-                    ],
-                    details: {
-                        textLength: params.text.length,
-                        selector: params.selector,
-                        windowName: params.windowName,
-                        useClipboard: params.useClipboard ?? false,
-                        clearFirst: params.clearFirst ?? false,
-                        success: result.success ?? true,
-                    },
-                };
-            } else {
-                // No selector — type into the targeted or foreground application
-                let targetApp: any;
-                let appName = "";
-
-                if (params.windowName) {
-                    // Find and activate the specific app by name
-                    const apps = d.applications();
-                    targetApp = apps.find(
-                        (a: any) =>
-                            a
-                                .name()
-                                ?.toLowerCase()
-                                .includes(params.windowName!.toLowerCase()),
-                    );
-                    if (!targetApp) {
-                        return {
-                            content: [
-                                {
-                                    type: "text" as const,
-                                    text: `Could not find window matching "${params.windowName}". Use list_windows to see available windows.`,
-                                },
-                            ],
-                            details: {
-                                textLength: params.text.length,
-                                windowName: params.windowName,
-                                useClipboard: params.useClipboard ?? false,
-                                clearFirst: params.clearFirst ?? false,
-                                success: false,
-                            },
-                        };
-                    }
-                    appName = targetApp.name?.() ?? params.windowName;
-                    // Activate the window to ensure it has focus before typing
-                    try { d.activateApplication(params.windowName); } catch { }
-                } else {
-                    // Fallback: no windowName, no selector — use first app (risky)
-                    const apps = d.applications();
-                    if (apps.length === 0) {
-                        return {
-                            content: [{ type: "text" as const, text: "No applications found. Cannot type without a target. Provide a windowName." }],
-                            details: { textLength: params.text.length, useClipboard: params.useClipboard ?? false, clearFirst: params.clearFirst ?? false, success: false },
-                        };
-                    }
-                    targetApp = apps[0];
-                    appName = targetApp.name?.() ?? "";
-                }
-
-                const result = await targetApp.typeText(params.text, {
-                    clearBeforeTyping: params.clearFirst ?? false,
-                    useClipboard: params.useClipboard ?? false,
-                    highlightBeforeAction: false,
-                    restoreFocus: false, // Keep focus on target app, don't steal back to Routelio
-                });
-
-                // Post-action confirmation
-                await new Promise((r) => setTimeout(r, 300));
-                const confirmation = getTargetedConfirmation(appName || undefined);
-
-                const responseParts = [
-                    `Typed ${params.text.length} characters into "${appName}".`,
-                ];
-                if (confirmation) {
-                    responseParts.push("", "Current screen state:", confirmation);
-                }
-
-                return {
-                    content: [
-                        {
-                            type: "text" as const,
-                            text: responseParts.join("\n"),
-                        },
-                    ],
-                    details: {
-                        textLength: params.text.length,
-                        useClipboard: params.useClipboard ?? false,
-                        clearFirst: params.clearFirst ?? false,
-                        success: result.success ?? true,
-                    },
-                };
-            }
-        } catch (err: any) {
-            return {
-                content: [
-                    {
-                        type: "text" as const,
-                        text: `Failed to type text: ${err.message}. Make sure the target element is focusable and can receive text input.`,
-                    },
-                ],
-                details: {
-                    textLength: params.text.length,
-                    selector: params.selector,
-                    windowName: params.windowName,
-                    useClipboard: params.useClipboard ?? false,
-                    clearFirst: params.clearFirst ?? false,
-                    success: false,
-                },
-            };
-        }
-    },
+		const result = await sendKeys(params.window, { text: params.text }, signal);
+		return toToolResult(
+			`type_text into the focused control of "${params.window}"`,
+			`Type "${preview(params.text)}" in ${params.window}`,
+			result,
+		);
+	},
 };

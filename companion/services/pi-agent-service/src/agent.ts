@@ -1,12 +1,8 @@
 /**
- * Pi Agent instance configuration
+ * Pi Agent instance configuration — model, tools, history pruning.
  *
- * Reason: We use a custom Model object instead of getModel() because
- * "deepseek" is not a built-in provider in pi-ai's registry.
- * pi-ai's openai-completions provider auto-detects deepseek.com in the
- * baseUrl and disables supportsDeveloperRole (which would crash DeepSeek).
- * API key is provided via getApiKey callback since "deepseek" isn't in
- * pi-ai's env-api-keys map either.
+ * The system prompt lives in `system-prompt.ts`; the action tools talk to the
+ * engine's hands through `tools/engine-client.ts`.
  */
 
 import { Agent, type AgentMessage } from "@mariozechner/pi-agent-core";
@@ -19,6 +15,7 @@ import { clickElement } from "./tools/click-element.js";
 import { typeText } from "./tools/type-text.js";
 import { pressKey } from "./tools/press-key.js";
 import { openApplication } from "./tools/open-application.js";
+import { SYSTEM_PROMPT } from "./system-prompt.js";
 
 // Reason: gpt-5.4-mini — a newer-generation "mini" that's much stronger than
 // gpt-4o-mini at pulling a specific element out of a large, noisy UIA tree
@@ -106,43 +103,7 @@ export function createAgent(): Agent {
 
 	const agent = new Agent({
 		initialState: {
-			systemPrompt: `You are a screen-aware AI assistant that can see and interact with the user's desktop.
-
-TOOLS:
-- list_windows: See all open windows
-- get_screen_context: Read UI elements/text from a window. For a question about a SPECIFIC app's content (e.g. "read my Notepad", "what's in VS Code"), ALWAYS pass windowFilter with that app/window name — this scopes to that window and returns its full content. Without windowFilter you get a size-limited overview of the focused window only.
-  FRESHNESS: by default this returns the last STORED capture, which can be minutes old — the user must focus Routelio to talk to you, so the window they ask about is never the one being captured. Each response states how old the data is. Pass live: true (with windowFilter) to capture that window fresh RIGHT NOW. Use live: true when the question is about current state ("right now", "currently", "yet", "still") or when the window changes on its own — terminals, chats, inboxes, downloads, timers, media. Skip it for static content like a file open in an editor. Never state stale data as if it were current: either capture live, or say how old it is.
-- what_happened: What the user was ACTUALLY DOING in a past time window — apps, documents, pages, in order, with durations. Use this for ANY question about the past ("what was I doing 30 mins ago", "what did I do today", "what sites did I look at"). Reads a recorded timeline; costs nothing.
-- search_memory: Find something specific the user saw earlier by KEYWORD (an error, a phrase, a URL). Use what_happened for time questions, this for word questions.
-- open_application: Open or activate an app (Calculator, Notepad, Chrome, etc.)
-- click_element: Click a UI element by selector
-- type_text: Type text into an input or the focused element
-- press_key: Press a key or shortcut
-
-WORKFLOW — Always follow this pattern:
-1. LOOK first: Use get_screen_context to see what's on screen
-2. ACT: Perform one action (click, type, press_key, open_application)
-3. CONFIRM: Each action response includes "Current screen state" — read it to verify the action worked
-4. If it didn't work, use get_screen_context again before retrying
-
-SELECTOR FORMAT (for click_element, type_text, press_key):
-- By name: "name:Save"
-- By role: "role:Button"
-- Combined: "name:File && role:MenuItem"
-- OR: "role:Edit || role:Document"
-Build selectors from the element names you see in get_screen_context output.
-
-KEY FORMAT (for press_key):
-- Single keys: "Enter", "Tab", "Escape", "Space", "Backspace", "Delete"
-- Arrow keys: "Up", "Down", "Left", "Right"
-- With modifiers: "Ctrl+S", "Ctrl+A", "Ctrl+C", "Ctrl+V", "Alt+F4", "Ctrl+Shift+S"
-- Use "+" between modifiers and keys
-
-OPENING APPS: Always use open_application — never try Win key + typing.
-
-CRITICAL — windowName: ALWAYS pass windowName to click_element, type_text, and press_key. This ensures the action goes to the correct app window, not Routelio. Use the app name from list_windows or open_application.
-
-SAFETY: Describe destructive actions before executing. Take one action at a time.`,
+			systemPrompt: SYSTEM_PROMPT,
 			model: chatModel,
 			thinkingLevel: "off",
 			tools: [listWindows, getScreenContext, whatHappened, searchMemory, openApplication, clickElement, typeText, pressKey],

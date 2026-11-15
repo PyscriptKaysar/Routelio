@@ -15,6 +15,7 @@ import { getAgent, resetAgent, stopAgent } from "./agent.js";
 import { buildScreenSummary } from "./tools/screen-context-summary.js";
 import { getEmbeddingWorkerStatus } from "./embedding-worker.js";
 import { getTimelineStatus } from "./timeline/worker.js";
+import { releaseForeground } from "./tools/engine-client.js";
 import type { AgentEvent } from "@mariozechner/pi-agent-core";
 
 const app = new Hono();
@@ -117,6 +118,10 @@ app.post("/chat", async (c) => {
 			});
 		} finally {
 			unsubscribe();
+			// Reason: an action can leave the foreground on loan (it keeps a
+			// menu open). When the task ends — finished, failed or stopped —
+			// the user's window goes back in front.
+			await releaseForeground();
 		}
 	});
 });

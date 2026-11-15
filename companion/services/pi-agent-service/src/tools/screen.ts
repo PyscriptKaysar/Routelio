@@ -11,6 +11,8 @@ import { Type, type Static } from "@sinclair/typebox";
 import type { AgentTool } from "@mariozechner/pi-agent-core";
 import Database from "better-sqlite3";
 import { getDbPath } from "./db-path.js";
+import { snapshot, type Snapshot } from "./engine-client.js";
+import { renderTree, type RawUiaNode } from "./screen-utils.js";
 
 // TypeBox schema for get_screen_context parameters
 const GetScreenContextParams = Type.Object({
@@ -25,8 +27,9 @@ const GetScreenContextParams = Type.Object({
 				"Capture the window fresh RIGHT NOW instead of reading the last stored capture. " +
 				"Set true when the answer depends on the current state — questions with 'right now', " +
 				"'currently', 'yet', 'still', or about things that change on their own (terminals, " +
-				"chats, inboxes, timers, downloads). Requires windowFilter. Slower (0.2-5s), so leave " +
-				"it off for static content like a file open in an editor.",
+				"chats, inboxes, timers, downloads) — and ALWAYS before acting on a window: only a live " +
+				"read gives each element the #ref that click_element and type_text need. " +
+				"Requires windowFilter. Slower (0.2-5s), so leave it off for static content you only want to read.",
 		}),
 	),
 });
@@ -46,121 +49,12 @@ interface ScreenContextDetails {
 	ageMs: number;
 }
 
-// Reason: keep nodes that carry meaning; drop pure layout containers.
-const INTERACTIVE_ROLES = new Set([
-	"button", "edit", "text", "link", "menuitem", "menu", "menubar",
-	"tab", "tabitem", "listitem", "list", "combobox", "checkbox",
-	"radiobutton", "slider", "progressbar", "treeitem", "tree",
-	"toolbar", "statusbar", "titlebar", "document", "image",
-]);
-
-interface UiaNode {
-	role?: string;
-	name?: string;
-	value?: string;
-	text?: string;
-	description?: string;
-	label?: string;
-	bounds?: { x: number; y: number; w: number; h: number };
-	is_focused?: boolean;
-	children?: UiaNode[];
-	[key: string]: unknown;
-}
-
-// Rust engine stores UIA trees as {attributes: {role, name, ...}, children: [...]}
-interface RawUiaNode {
-	attributes?: Record<string, unknown>;
-	children?: RawUiaNode[];
-	[key: string]: unknown;
-}
-
-function flattenAttributes(raw: RawUiaNode): UiaNode {
-	const { attributes, children, ...rest } = raw;
-	const flat: UiaNode = { ...rest, ...(attributes ?? {}) };
-	if (children && children.length > 0) {
-		flat.children = children.map(flattenAttributes);
-	}
-	return flat;
-}
-
-function pruneTree(node: UiaNode): UiaNode | null {
-	const prunedChildren: UiaNode[] = [];
-	if (node.children) {
-		for (const child of node.children) {
-			const pruned = pruneTree(child);
-			if (pruned) prunedChildren.push(pruned);
-		}
-	}
-
-	const hasContent = !!(node.name || node.value || node.text || node.label);
-	const isInteractive = !!(node.role && INTERACTIVE_ROLES.has(node.role.toLowerCase()));
-	const isFocused = !!node.is_focused;
-
-	if (hasContent || isInteractive || isFocused || prunedChildren.length > 0) {
-		const result: UiaNode = { ...node };
-		if (prunedChildren.length > 0) {
-			result.children = prunedChildren;
-		} else {
-			delete result.children;
-		}
-		return result;
-	}
-
-	return null;
-}
-
 // Reason: Size caps stop a huge tree (a VS Code tree is ~370k tokens) from
 // blowing the LLM context. Content itself is never pruned (text/value/name are
 // kept). Small budget for the whole-screen overview, larger when scoped to one
 // window (windowFilter set) so content reads stay complete for normal apps.
-const MAX_TREE_DEPTH = 20;
 const OVERVIEW_MAX_CHARS = 15_000;
 const SCOPED_MAX_CHARS = 40_000;
-
-// Reason: the engine exposes a live capture endpoint so we can read a window
-// that isn't in the foreground. Needed because the user must focus Routelio to
-// ask a question, which means the window they're asking about is never the one
-// being captured by the 2s loop.
-const ENGINE_URL = process.env.ROUTELIO_ENGINE_URL ?? "http://127.0.0.1:3041";
-
-// Reason: a VS Code tree can take ~5s to walk. Allow for that, but don't hang
-// the conversation if the engine is wedged.
-const LIVE_CAPTURE_TIMEOUT_MS = 10_000;
-
-interface LiveCaptureResult {
-	windowName: string | null;
-	appName: string | null;
-	tree: RawUiaNode;
-	capturedAt: string;
-	tookMs: number;
-}
-
-/**
- * Ask the engine to capture a window right now.
- * Returns null if the engine is unreachable or no window matched — callers
- * fall back to the stored tree and report its age.
- */
-async function captureLive(
-	windowFilter: string,
-	signal?: AbortSignal,
-): Promise<LiveCaptureResult | null> {
-	const timeout = AbortSignal.timeout(LIVE_CAPTURE_TIMEOUT_MS);
-	const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-
-	try {
-		const res = await fetch(`${ENGINE_URL}/capture`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ window: windowFilter }),
-			signal: combined,
-		});
-		if (!res.ok) return null;
-		return (await res.json()) as LiveCaptureResult;
-	} catch {
-		// Engine not running, timed out, or no matching window.
-		return null;
-	}
-}
 
 /**
  * The capture timestamp, in the USER'S local time.
@@ -197,49 +91,6 @@ function formatAge(ms: number): string {
 const STALE_THRESHOLD_MS = 30_000;
 
 /**
- * Format a pruned UIA tree as compact indented text for LLM consumption.
- * Example: "[Button] Submit (focused)". Stops at maxDepth so deep subtrees
- * can't explode.
- */
-function formatTreeCompact(node: UiaNode, depth = 0, maxDepth = MAX_TREE_DEPTH): string {
-	const lines: string[] = [];
-	const indent = "  ".repeat(depth);
-	const role = node.role ?? "unknown";
-	const name = node.name ?? "";
-
-	const context: string[] = [];
-	if (node.value) context.push(`value: ${node.value}`);
-	if (node.text && node.text !== name) context.push(`text: ${node.text}`);
-	if (node.is_focused) context.push("focused");
-
-	const contextStr = context.length > 0 ? ` (${context.join(", ")})` : "";
-	const nameStr = name ? ` ${name}` : "";
-
-	lines.push(`${indent}[${role}]${nameStr}${contextStr}`);
-
-	if (node.children && depth < maxDepth) {
-		for (const child of node.children) {
-			lines.push(formatTreeCompact(child, depth + 1, maxDepth));
-		}
-	}
-
-	return lines.join("\n");
-}
-
-/**
- * Cap a compact-tree string to a char budget, cutting at a line boundary and
- * appending a marker (copied from OpenClaw's [...TRUNCATED] pattern).
- */
-function capTreeText(text: string, maxChars: number): string {
-	if (text.length <= maxChars) return text;
-	const slice = text.slice(0, maxChars);
-	const lastNl = slice.lastIndexOf("\n");
-	const cut = lastNl > maxChars / 2 ? slice.slice(0, lastNl) : slice;
-	const omitted = text.slice(cut.length).split("\n").filter((l) => l.trim()).length;
-	return `${cut}\n[...truncated — ${omitted} more elements omitted. This window is very large; ask about a specific window (windowFilter) or a narrower area.]`;
-}
-
-/**
  * Get the latest screen context from the database.
  * Queries the UIA tree (and optionally OCR text) without triggering new captures.
  */
@@ -255,7 +106,8 @@ export const getScreenContext: AgentTool<typeof GetScreenContextParams, ScreenCo
 		"focus Routelio to talk to you, so the window they're asking about is never the one being captured. " +
 		"Every response tells you how old the data is. If the question depends on the CURRENT state " +
 		"('right now', 'currently', 'yet', 'still') or the window changes on its own (terminal, chat, inbox, " +
-		"download, timer), pass live: true together with windowFilter to capture it fresh.",
+		"download, timer), pass live: true together with windowFilter to capture it fresh. " +
+		"A live read also labels every element with a ref (#e12) — required before click_element / type_text.",
 	parameters: GetScreenContextParams,
 
 	async execute(_toolCallId, params, signal, onUpdate) {
@@ -263,11 +115,14 @@ export const getScreenContext: AgentTool<typeof GetScreenContextParams, ScreenCo
 
 		// Reason: a live capture bypasses the DB entirely — it walks the window's
 		// UIA tree right now. Only meaningful when we know which window to target.
-		let live: LiveCaptureResult | null = null;
-		let liveRequestedButFailed = false;
+		let live: Snapshot | null = null;
+		let liveError: string | null = null;
 		if (params.live && params.windowFilter) {
-			live = await captureLive(params.windowFilter, signal);
-			liveRequestedButFailed = live === null;
+			const outcome = await snapshot(params.windowFilter, signal);
+			if (outcome.ok) live = outcome.snapshot;
+			else liveError = outcome.error;
+		} else if (params.live) {
+			liveError = "live: true needs windowFilter — name the window to capture.";
 		}
 
 		const db = new Database(getDbPath(), { readonly: true, fileMustExist: true });
@@ -294,10 +149,12 @@ export const getScreenContext: AgentTool<typeof GetScreenContextParams, ScreenCo
 				// Reason: distinguish "nothing captured at all" from "that window
 				// isn't open" — otherwise the model blames the engine and gives up
 				// when it should just try a different window name.
-				const text = params.windowFilter
-					? `No window matching "${params.windowFilter}" was found — it may not be open right now. ` +
-						`Use list_windows to see what's actually open.`
-					: "No screen context available. The capture engine may not be running.";
+				const text = liveError
+					? `Could not read "${params.windowFilter ?? "the screen"}" live: ${liveError}`
+					: params.windowFilter
+						? `No window matching "${params.windowFilter}" was found — it may not be open right now. ` +
+							`Use list_windows to see what's actually open.`
+						: "No screen context available. The capture engine may not be running.";
 				return {
 					content: [{ type: "text" as const, text }],
 					details: {
@@ -323,13 +180,10 @@ export const getScreenContext: AgentTool<typeof GetScreenContextParams, ScreenCo
 			const treeSize = usingLive ? JSON.stringify(live!.tree).length : row!.tree_json.length;
 			const ageMs = usingLive ? 0 : Math.max(0, Date.now() - new Date(row!.timestamp).getTime());
 
-			const flatTree = flattenAttributes(rawTree);
-			const prunedTree = pruneTree(flatTree) ?? flatTree;
-
 			// Reason: compact format + a char cap (small for overview, larger when
 			// scoped to a window) so one call can't blow the context window.
 			const charBudget = params.windowFilter ? SCOPED_MAX_CHARS : OVERVIEW_MAX_CHARS;
-			const compactText = capTreeText(formatTreeCompact(prunedTree), charBudget);
+			const compactText = renderTree(rawTree, charBudget);
 
 			// Reason: the model has no clock, so a raw timestamp means nothing to it.
 			// State the age in words, and say outright when the data can't be trusted
@@ -354,10 +208,10 @@ export const getScreenContext: AgentTool<typeof GetScreenContextParams, ScreenCo
 				freshness,
 			];
 
-			if (liveRequestedButFailed) {
+			if (liveError) {
 				contentParts.push(
-					`**Note**: a live capture was requested but failed (engine not running, or no ` +
-						`visible window matched "${params.windowFilter}"). Falling back to stored data.`,
+					`**Note**: a live capture was requested but failed — ${liveError} ` +
+						`Falling back to STORED data below, which has no refs and cannot be acted on.`,
 				);
 			}
 
@@ -395,7 +249,15 @@ export const getScreenContext: AgentTool<typeof GetScreenContextParams, ScreenCo
 				}
 			}
 
-			contentParts.push("", "**UI Tree** (interactive/named elements):", compactText);
+			// Reason: say outright whether this read can be acted on. Refs exist
+			// only in live reads, and a model that doesn't know that will invent one.
+			contentParts.push(
+				"",
+				usingLive
+					? "**UI Tree** (live — the #e… after an element is its ref for click_element / type_text):"
+					: "**UI Tree** (stored — no refs; read again with live: true before acting on this window):",
+				compactText,
+			);
 
 			// Reason: the OCR block that lived here queried `ocr_text`, which the
 			// engine has never populated (OCR is disabled). It was a parameter the

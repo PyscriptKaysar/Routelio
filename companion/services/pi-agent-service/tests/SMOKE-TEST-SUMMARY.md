@@ -1,5 +1,22 @@
 # Terminator SDK — Smoke Test Results & Agent Capabilities
 
+> **Nov 2026 — read this first.** The agent no longer clicks, types or presses
+> keys through Terminator. Those go through the engine's own hands
+> (`routelio-engine/src/hands/`), which act on refs, work in the background and
+> verify the result; Terminator is now used only to *launch* apps.
+>
+> So the `smoke-test-*.ts` files below still validate the Terminator SDK, but
+> they no longer cover what the agent does. The tests that do:
+>
+> | Test | What it proves |
+> |---|---|
+> | `smoke-hands.ts` | The hands on real windows — every step checked against a fresh read of the accessibility tree, plus "the foreground and cursor never moved" |
+> | `e2e-agent-actions.ts` | The real model driving them, and reporting a refused / no-change step truthfully |
+> | `test-action-format.ts` | What the model is told after an action (unit) |
+>
+> The "Agent Tool Gaps" and known-issues tables further down describe the old
+> Terminator-backed tools and are kept for history.
+
 ## Summary
 
 14/14 smoke tests passed. The Terminator SDK (`@mediar-ai/terminator`) is validated and ready for agent tool integration.
