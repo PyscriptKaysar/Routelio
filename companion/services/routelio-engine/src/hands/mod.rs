@@ -1,0 +1,144 @@
+//! Hands — the engine acts on what it sees.
+//!
+//! # Reason
+//! Seeing and acting used to live in two processes with two tree walkers
+//! (this engine for eyes, Terminator inside the Node agent for hands), joined
+//! by a selector string the model had to guess. Now the same process that
+//! shows the model a node keeps the live element behind it. See
+//! `docs/fable-run.md` for the full reasoning.
+//!
+//! Everything UIA runs on one dedicated thread that owns the element tables.
+//! HTTP handlers send it jobs and await the answer, so actions are strictly
+//! one at a time — two clicks can never interleave.
+
+pub mod act;
+pub mod diff;
+pub mod identity;
+pub mod input;
+pub mod keys;
+pub mod routes;
+pub mod snapshot;
+pub mod strategy;
+
+use std::sync::mpsc;
+
+use tokio::sync::oneshot;
+use tracing::{info, warn};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+use act::{ActRequest, ActResult, KeyInput, Status};
+use input::FocusLoan;
+use snapshot::{Registry, Snapshot};
+
+enum Job {
+    Snapshot {
+        window: String,
+        max_depth: Option<usize>,
+        reply: oneshot::Sender<Result<Snapshot, String>>,
+    },
+    Act {
+        req: ActRequest,
+        reply: oneshot::Sender<ActResult>,
+    },
+    Keys {
+        window: String,
+        what: KeyInput,
+        reply: oneshot::Sender<ActResult>,
+    },
+    Release {
+        reply: oneshot::Sender<bool>,
+    },
+}
+
+/// Handle to the hands thread. Cheap to clone; shared with every HTTP handler.
+#[derive(Clone)]
+pub struct Hands {
+    tx: mpsc::Sender<Job>,
+}
+
+fn no_such_window(wanted: &str) -> String {
+    let mut open: Vec<String> = input::visible_windows().into_iter().map(|(_, t)| t).collect();
+    open.truncate(15);
+    // Reason: name what IS open. "Not found" alone made the model give up
+    // ("I can't see a PowerShell window") when the window was right there
+    // under a slightly different title.
+    format!("No open window matches \"{wanted}\". Open windows: {}", open.join(" | "))
+}
+
+fn run(rx: mpsc::Receiver<Job>) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let mut registry = Registry::default();
+    // The foreground we've borrowed from the user and not yet returned.
+    let mut loan: Option<FocusLoan> = None;
+
+    for job in rx {
+        match job {
+            Job::Snapshot { window, max_depth, reply } => {
+                let result = match snapshot::find_window(&window) {
+                    Some((hwnd, _)) => registry.snapshot(hwnd, max_depth),
+                    None => Err(no_such_window(&window)),
+                };
+                let _ = reply.send(result);
+            }
+            Job::Act { req, reply } => {
+                let result = act::act(&mut registry, &mut loan, req);
+                info!("act -> {:?} via {:?}: {}", result.status, result.method, result.summary);
+                let _ = reply.send(result);
+            }
+            Job::Keys { window, what, reply } => {
+                let result = match snapshot::find_window(&window) {
+                    Some((hwnd, _)) => act::send_keys(&mut registry, &mut loan, hwnd, what),
+                    None => ActResult::stopped(Status::Refused, no_such_window(&window), None, None),
+                };
+                info!("keys -> {:?}: {}", result.status, result.summary);
+                let _ = reply.send(result);
+            }
+            Job::Release { reply } => {
+                let had = loan.is_some();
+                if let Some(l) = loan.take() {
+                    l.give_back();
+                }
+                let _ = reply.send(had);
+            }
+        }
+    }
+}
+
+impl Hands {
+    /// Start the hands thread.
+    pub fn start() -> Hands {
+        let (tx, rx) = mpsc::channel();
+        if let Err(e) = std::thread::Builder::new().name("hands".to_string()).spawn(move || run(rx)) {
+            warn!("hands thread could not start: {e}");
+        }
+        Hands { tx }
+    }
+
+    async fn ask<T>(&self, job: Job, rx: oneshot::Receiver<T>) -> Result<T, String> {
+        self.tx.send(job).map_err(|_| "the hands thread has stopped".to_string())?;
+        rx.await.map_err(|_| "the hands thread dropped the request".to_string())
+    }
+
+    pub async fn snapshot(&self, window: String, max_depth: Option<usize>) -> Result<Snapshot, String> {
+        let (reply, rx) = oneshot::channel();
+        self.ask(Job::Snapshot { window, max_depth, reply }, rx).await?
+    }
+
+    pub async fn act(&self, req: ActRequest) -> Result<ActResult, String> {
+        let (reply, rx) = oneshot::channel();
+        self.ask(Job::Act { req, reply }, rx).await
+    }
+
+    pub async fn keys(&self, window: String, what: KeyInput) -> Result<ActResult, String> {
+        let (reply, rx) = oneshot::channel();
+        self.ask(Job::Keys { window, what, reply }, rx).await
+    }
+
+    /// Give back a foreground that is still on loan (called when a task ends).
+    pub async fn release(&self) -> Result<bool, String> {
+        let (reply, rx) = oneshot::channel();
+        self.ask(Job::Release { reply }, rx).await
+    }
+}

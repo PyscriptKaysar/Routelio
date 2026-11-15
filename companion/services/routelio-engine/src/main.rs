@@ -7,6 +7,8 @@ use tracing::{debug, error, info, warn};
 mod capture;
 mod db;
 mod frame_diff;
+#[cfg(target_os = "windows")]
+mod hands;
 mod http;
 mod ocr;
 mod uia;  // Filtered version (Phase 1)
@@ -66,6 +68,17 @@ async fn main() -> anyhow::Result<()> {
                 .add_directive(tracing::Level::INFO.into()),
         )
         .init();
+
+    // Reason: without this the process is DPI-unaware and Windows hands it
+    // scaled coordinates, so a mouse click computed from UIA bounds lands in
+    // the wrong place at 125%/150% display scaling (smoke-test issue #9).
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows::Win32::UI::HiDpi::{
+            SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        };
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
 
     if args.check_db {
         let db_path = if args.data_dir.ends_with(".db") {

@@ -67,7 +67,18 @@ pub struct UIElementAttributes {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Set only by live snapshots (see `hands`): "checked", "unchecked", "selected",
+    /// "expanded", "collapsed", "mixed". Lets the model see a control's state
+    /// before acting and lets the diff prove a toggle really flipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
+
+/// Called once per element during a walk, before filtering. Lets `hands`
+/// stamp a ref on the node and keep the live element, so the thing the model
+/// saw is the exact thing that later gets acted on.
+#[cfg(target_os = "windows")]
+pub type ElementHook<'a> = &'a mut dyn FnMut(&UIElement, &mut UINode);
 
 /// Result of UIA capture
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,6 +184,51 @@ fn resolve_process_name(hwnd: windows::Win32::Foundation::HWND) -> Option<String
             .and_then(|s| s.to_str())
             .map(|s| s.to_string())
     }
+}
+
+/// A UIA client that never moves focus on its own.
+///
+/// # Reason
+/// By default UI Automation **sets focus to the target element on every
+/// control-pattern call** (`IUIAutomation2::AutoSetFocus`, default TRUE) —
+/// so a plain `Invoke` or `SetValue` on a background window drags that window
+/// to the front. That one default is why "the agent takes over my focus"
+/// looked unavoidable. Turned off, patterns operate a control wherever its
+/// window happens to be, which is the whole basis of background actions.
+///
+/// Needs the `CUIAutomation8` class; the older `CUIAutomation` the
+/// `uiautomation` crate creates doesn't expose the setting. Falls back to
+/// that (focus-stealing) client rather than failing outright.
+#[cfg(target_os = "windows")]
+pub fn new_automation() -> Result<UIAutomation, UIAError> {
+    use windows::core::Interface;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation, IUIAutomation2};
+
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let quiet = unsafe {
+        CoCreateInstance::<_, IUIAutomation2>(&CUIAutomation8, None, CLSCTX_ALL).and_then(|a| {
+            a.SetAutoSetFocus(false)?;
+            a.cast::<IUIAutomation>()
+        })
+    };
+    match quiet {
+        Ok(raw) => Ok(UIAutomation::from(raw)),
+        Err(e) => {
+            warn!("CUIAutomation8 unavailable ({e}); actions may take focus");
+            UIAutomation::new()
+                .map_err(|e| UIAError::PlatformError(format!("Failed to create UIAutomation: {e}")))
+        }
+    }
+}
+
+/// Process name ("Code", "chrome", "Notepad") for a window — used by `hands`
+/// to match a window the user names by app rather than by title.
+#[cfg(target_os = "windows")]
+pub fn process_name_of(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
+    resolve_process_name(hwnd)
 }
 
 /// Try to extract the value string from an element using the ValuePattern.
@@ -286,8 +342,7 @@ fn get_foreground_window_info() -> Result<(Option<String>, Option<String>), UIAE
     let app_name = resolve_process_name(hwnd);
 
     // Get window name from UIAutomation
-    let automation = UIAutomation::new()
-        .map_err(|e| UIAError::PlatformError(format!("Failed to create UIAutomation: {e}")))?;
+    let automation = new_automation()?;
     
     let handle = Handle::from(hwnd.0 as isize);
     let element = automation
@@ -328,6 +383,22 @@ pub fn capture_window_tree_by_hwnd(
     hwnd: HWND,
     max_depth: Option<usize>,
 ) -> Result<UIACaptureResult, UIAError> {
+    capture_window_tree_hooked(hwnd, max_depth, None)
+}
+
+/// Same capture, with an optional per-element hook.
+///
+/// # Reason
+/// `hands` needs the live `UIElement` behind every node it shows the model.
+/// Threading a hook through the one tuned walker keeps "what the engine
+/// records" and "what the agent acts on" the same tree by construction,
+/// instead of two walkers that can disagree.
+#[cfg(target_os = "windows")]
+pub fn capture_window_tree_hooked(
+    hwnd: HWND,
+    max_depth: Option<usize>,
+    mut hook: Option<ElementHook<'_>>,
+) -> Result<UIACaptureResult, UIAError> {
     // Initialize COM (safe to call multiple times)
     unsafe {
         let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -343,8 +414,7 @@ pub fn capture_window_tree_by_hwnd(
     let app_name = resolve_process_name(hwnd);
 
     // Create UI Automation instance
-    let automation = UIAutomation::new()
-        .map_err(|e| UIAError::PlatformError(format!("Failed to create UIAutomation: {e}")))?;
+    let automation = new_automation()?;
 
     // Convert HWND to UIElement
     let handle = Handle::from(hwnd.0 as isize);
@@ -368,7 +438,14 @@ pub fn capture_window_tree_by_hwnd(
     // Build tree using simple recursive walker
     let max_depth = max_depth.unwrap_or(500);
     let mut element_count = 0;
-    let mut tree = build_tree_from_element(&walker, &window_element, 0, max_depth, &mut element_count)?;
+    let mut tree = build_tree_from_element(
+        &walker,
+        &window_element,
+        0,
+        max_depth,
+        &mut element_count,
+        &mut hook,
+    )?;
 
     debug!("Tree built: {} elements", element_count);
 
@@ -791,6 +868,7 @@ fn build_tree_from_element(
     depth: usize,
     max_depth: usize,
     element_count: &mut usize,
+    hook: &mut Option<ElementHook<'_>>,
 ) -> Result<UINode, UIAError> {
     *element_count += 1;
 
@@ -845,6 +923,7 @@ fn build_tree_from_element(
         text,
         description,
         label,
+        state: None,
     };
 
     let mut node = UINode {
@@ -852,6 +931,10 @@ fn build_tree_from_element(
         attributes,
         children: Vec::new(),
     };
+
+    if let Some(h) = hook.as_mut() {
+        h(element, &mut node);
+    }
 
     // Early pruning: Skip descending into [0,0,1,1] browser chrome nodes (capture-time optimization)
     // This avoids thousands of IPC calls for hidden Edge/Chrome UI elements that will be filtered anyway
@@ -867,7 +950,7 @@ fn build_tree_from_element(
         if let Ok(mut child) = walker.get_first_child(element) {
             loop {
                 // Process this child
-                match build_tree_from_element(walker, &child, depth + 1, max_depth, element_count) {
+                match build_tree_from_element(walker, &child, depth + 1, max_depth, element_count, hook) {
                     Ok(child_node) => node.children.push(child_node),
                     Err(e) => {
                         warn!("Failed to process child at depth {}: {}", depth + 1, e);

@@ -44,11 +44,17 @@ clap = { version = "4.5", features = ["derive"] }
 # Windows UI Automation
 [target.'cfg(windows)'.dependencies]
 uiautomation = "0.24"
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
     "Win32_System_Com",
-    "Win32_System_Threading"
+    "Win32_System_Threading",
+    # hands: input injection, idle detection, DPI-correct cursor coordinates
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_SystemInformation",
+    "Win32_UI_HiDpi",
+    # hands: IUIAutomation2::SetAutoSetFocus — act without stealing focus
+    "Win32_UI_Accessibility"
 ]}
 
 [[bin]]

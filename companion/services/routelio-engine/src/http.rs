@@ -124,6 +124,11 @@ pub async fn serve() -> anyhow::Result<()> {
         .route("/capture", post(capture_handler))
         .route("/health", axum::routing::get(health_handler));
 
+    // Reason: the action routes (/snapshot, /act, /keys, …) share this server
+    // so the agent has one engine address for both seeing and acting.
+    #[cfg(target_os = "windows")]
+    let app = app.merge(crate::hands::routes::router(crate::hands::Hands::start()));
+
     let addr = format!("127.0.0.1:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     info!("Live capture endpoint listening on http://{}", addr);

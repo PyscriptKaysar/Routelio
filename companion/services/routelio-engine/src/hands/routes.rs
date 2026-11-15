@@ -1,0 +1,158 @@
+//! HTTP surface for the hands. Loopback only, same server as live capture.
+//!
+//! | route            | what                                                    |
+//! |------------------|---------------------------------------------------------|
+//! | `POST /snapshot` | live tree of a named window, every node carrying a ref   |
+//! | `POST /act`      | act on a ref; returns a verified outcome + what changed  |
+//! | `POST /keys`     | key combo or text to a window (borrows the foreground)   |
+//! | `POST /release`  | return a foreground still on loan                        |
+//! | `GET  /desktop`  | foreground window, cursor, user idle time                |
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+
+use super::act::{ActRequest, ActResult, ActionKind, KeyInput, Status};
+use super::{diff, input, Hands};
+
+#[derive(Serialize)]
+struct ErrorBody {
+    error: String,
+}
+
+type Failure = (StatusCode, Json<ErrorBody>);
+
+fn failure(code: StatusCode, error: impl Into<String>) -> Failure {
+    (code, Json(ErrorBody { error: error.into() }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotRequest {
+    window: String,
+    #[serde(default)]
+    max_depth: Option<usize>,
+}
+
+/// Same shape as `/capture`'s response (plus `hwnd`), so the agent parses
+/// both with one code path. The difference is that nodes here carry `id`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotResponse {
+    window_name: String,
+    app_name: Option<String>,
+    hwnd: isize,
+    tree: crate::uia::UINode,
+    captured_at: String,
+    took_ms: u64,
+}
+
+async fn snapshot(
+    State(hands): State<Hands>,
+    Json(req): Json<SnapshotRequest>,
+) -> Result<Json<SnapshotResponse>, Failure> {
+    match hands.snapshot(req.window, req.max_depth).await {
+        Ok(s) => Ok(Json(SnapshotResponse {
+            window_name: s.title,
+            app_name: s.app,
+            hwnd: s.hwnd,
+            tree: s.tree,
+            captured_at: chrono::Utc::now().to_rfc3339(),
+            took_ms: s.took_ms,
+        })),
+        Err(e) => Err(failure(StatusCode::NOT_FOUND, e)),
+    }
+}
+
+#[derive(Deserialize)]
+struct ActBody {
+    r#ref: String,
+    action: ActionKind,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    replace: bool,
+}
+
+async fn act(State(hands): State<Hands>, Json(body): Json<ActBody>) -> Result<Json<ActResult>, Failure> {
+    let Some(r) = diff::parse_ref(&body.r#ref) else {
+        // Reason: a malformed ref is the model's mistake, not a server
+        // error — answer in the same shape as any other refusal so the tool
+        // can show it without a special case.
+        return Ok(Json(ActResult::stopped(
+            Status::Refused,
+            format!("\"{}\" is not a ref. Refs look like e12 and come from a live read of the window.", body.r#ref),
+            None,
+            None,
+        )));
+    };
+    let req = ActRequest { r, kind: body.action, text: body.text, replace: body.replace };
+    hands.act(req).await.map(Json).map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(Deserialize)]
+struct KeysBody {
+    window: String,
+    #[serde(default)]
+    keys: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+async fn keys(State(hands): State<Hands>, Json(body): Json<KeysBody>) -> Result<Json<ActResult>, Failure> {
+    let what = match (body.keys, body.text) {
+        (Some(k), _) if !k.trim().is_empty() => KeyInput::Combo(k),
+        (_, Some(t)) if !t.is_empty() => KeyInput::Text(t),
+        _ => return Err(failure(StatusCode::BAD_REQUEST, "send either `keys` or `text`")),
+    };
+    hands.keys(body.window, what).await.map(Json).map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(Serialize)]
+struct ReleaseResponse {
+    released: bool,
+}
+
+async fn release(State(hands): State<Hands>) -> Result<Json<ReleaseResponse>, Failure> {
+    hands
+        .release()
+        .await
+        .map(|released| Json(ReleaseResponse { released }))
+        .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopResponse {
+    foreground_hwnd: isize,
+    foreground_title: String,
+    cursor: (i32, i32),
+    /// Milliseconds since the user last touched keyboard or mouse.
+    /// `null` when the last input was Routelio's own.
+    user_idle_ms: Option<u64>,
+}
+
+/// Where the user's attention is. Lets a caller prove an action ran in the
+/// background: read this before and after, and nothing should have moved.
+async fn desktop() -> Json<DesktopResponse> {
+    let fg = input::foreground();
+    let idle = input::user_idle_ms();
+    Json(DesktopResponse {
+        foreground_hwnd: fg,
+        foreground_title: input::window_title(fg),
+        cursor: input::cursor(),
+        user_idle_ms: (idle != u64::MAX).then_some(idle),
+    })
+}
+
+pub fn router(hands: Hands) -> Router {
+    Router::new()
+        .route("/snapshot", post(snapshot))
+        .route("/act", post(act))
+        .route("/keys", post(keys))
+        .route("/release", post(release))
+        .route("/desktop", get(desktop))
+        .with_state(hands)
+}
