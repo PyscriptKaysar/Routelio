@@ -9,16 +9,18 @@
  *
  * So after the agent finishes acting, one more look is taken — a fresh read of
  * the window — and a separate model call is asked a narrow question: given
- * what was asked, what was actually entered, and what is on screen now, was it
- * done? It is told not to do the arithmetic or trust the agent's claims, only
- * to compare what was entered with what was requested.
+ * what was asked, what was actually entered, and what is on screen now, is
+ * the OUTCOME the user asked for on screen? It works out the expected outcome
+ * itself (with low reasoning — see judge()), compares it with the window, and
+ * uses the record of what was entered to explain a mismatch. It never sees the
+ * agent's own account of its work.
  *
  * The comparison is deliberately a second opinion on evidence, not the agent
  * marking its own homework: it sees the engine's record of which elements
  * were acted on, not the agent's account of it.
  */
 
-import { completeSimple, type Model } from "@mariozechner/pi-ai";
+import { completeSimple, type Api, type Model } from "@mariozechner/pi-ai";
 import { snapshot, type ActStatus } from "./tools/engine-client.js";
 import { renderTree } from "./tools/screen-utils.js";
 import type { ActionDetails } from "./tools/action-format.js";
@@ -111,21 +113,24 @@ export const CHECKER_PROMPT = `You check the work of a desktop assistant. You ar
 2. the actions the assistant actually carried out, in order — the element each one acted on and what it changed,
 3. what the window shows right now.
 
-Decide whether what the user asked for has actually been done.
+The question is whether the OUTCOME the user asked for is what the window shows now. The user cares about the result, not about which keys were pressed to get it.
 
 How to judge:
-- Use only this evidence. What the assistant said about its own work is not evidence.
-- Compare what was ENTERED with what was ASKED, item by item, in order. Read what was entered from the list of elements acted on (item 2). For numbers, check every digit and the number of digits; check every operator and the order.
-- Judge from the list of actions, not from a summary line in the window. Apps often show only the most recent part — a calculator's expression line shows a running total and the last operation (for example "5987 − 105=" after keying 128 × 46 + 99 − 105). That is normal and is NOT a mismatch.
-- If the assistant cleared or reset and started again, only the last attempt counts. Work done in several parts counts as a whole: a part worked out first and its result then used in a later part is fine, as long as the parts together are what was asked.
-- Do not redo long arithmetic to second-guess a result. If the right things were entered and a result is on screen, the screen is the answer.
-- But do check MEANING. A written expression follows the usual rule that × and ÷ are done before + and −. A basic calculator applies each operation in the order it is keyed. So if the user wrote an expression in which a × or ÷ comes AFTER a + or −, and it was keyed straight through in one pass, the result is NOT what the user's expression means — unless the user explicitly asked for it to be keyed in order / left to right. (If every × and ÷ comes before any + or −, keying it straight through is fine.)
-- A step marked REFUSED, FAILED, NOT DONE or NOT attempted was not done.
-- If the request needs a result to be shown and the last step that produces it (such as Equals, Submit, Save) was not carried out, it is not achieved.
-- If the evidence is not enough to tell, the verdict is "unclear".
+1. Work out what outcome the request calls for.
+   - For a calculation, work out the correct value yourself, carefully, step by step. A written expression means × and ÷ are done before + and − — unless the user explicitly asked for it to be keyed in order / left to right, in which case apply each operation in the order written.
+   - For a form or a document, list each thing the user asked to be set, entered, ticked or pressed.
+2. Compare that with what the window shows now. The window is the final word on the outcome.
+3. Use the record of actions to confirm it and to explain any mismatch:
+   - A step marked REFUSED, FAILED, NOT DONE or NOT attempted was not done.
+   - If something the request needed was never done (a final Equals, Submit or Save), the outcome is not achieved.
+   - A value can be left over from before the assistant started. If the window shows the right value but the actions could not have produced it (nothing that would make it was entered), it is not achieved.
+   - Shortcuts are fine: the assistant may work out part of a calculation itself and type that part's result, or type a worked-out answer. Judge only whether the outcome is right.
+   - Apps often show only the most recent step in a summary line (a calculator's expression line shows a running total and the last operation, e.g. "5987 − 105="). That alone is not a mismatch.
+4. Use only this evidence. What the assistant said about its own work is not evidence.
+5. If you cannot tell, the verdict is "unclear".
 
 Reply with one JSON object and nothing else:
-{"verdict":"achieved" | "not_achieved" | "unclear","evidence":"what settles it — quote the window or the actions","problem":"if not achieved: exactly what is wrong and what would be right, e.g. \\"entered 198 × 45, but 128 × 46 was asked for\\"; otherwise an empty string"}`;
+{"verdict":"achieved" | "not_achieved" | "unclear","evidence":"what settles it — quote the window or the actions","problem":"if not achieved: exactly what is wrong and what the right outcome is, e.g. \\"entered 198 × 45; 128 × 46 = 5,888 was asked for\\"; otherwise an empty string"}`;
 
 // Reason: enough of the window to see a display, a status line or a form's
 // fields; small enough that the check stays cheap.
@@ -176,7 +181,7 @@ export function checkerInput(request: string, actions: ActionRecord[], windows: 
  * follow a key sequence would just add noise.
  */
 export async function judge(
-	model: Model<"openai-completions">,
+	model: Model<Api>,
 	apiKey: string,
 	request: string,
 	actions: ActionRecord[],
@@ -201,7 +206,7 @@ export async function judge(
 
 /** Read the window and ask whether the request was carried out. Never throws — a failed check is "unclear". */
 export async function checkResult(
-	model: Model<"openai-completions">,
+	model: Model<Api>,
 	apiKey: string,
 	request: string,
 	actions: ActionRecord[],

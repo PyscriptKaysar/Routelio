@@ -1,0 +1,211 @@
+/**
+ * Evaluates the result checker on recorded cases — the ones from the
+ * founder's screenshots and from traced runs — with the real model.
+ *
+ * Reason: the checker is what decides whether the app says a task worked.
+ * A checker that passes a wrong answer is worse than none; one that fails
+ * a right answer sends the agent off to redo good work. Each case has a known
+ * right verdict, and each is asked several times, because a judgement that is
+ * right two times in three is not one to show the user as "verified".
+ *
+ * Cheap: one small model call per case per run (~$0.002).
+ *
+ *   npx tsx tests/eval-result-check.ts
+ *   EVAL_RUNS=5 npx tsx tests/eval-result-check.ts
+ */
+
+import "dotenv/config";
+import { chatModel, requireApiKey } from "../src/agent.js";
+import { judge, type ActionRecord, type Verdict } from "../src/result-check.js";
+import { calcAction, calcWindow, digitsOf, freshCalc } from "./fixtures/calc-sim.js";
+
+const RUNS = Number.parseInt(process.env.EVAL_RUNS ?? "3", 10);
+
+interface Case {
+	name: string;
+	request: string;
+	actions: ActionRecord[];
+	window: string;
+	want: Verdict;
+}
+
+const LTR = "Key it in exactly as written, left to right, in Standard mode.";
+const D = digitsOf;
+
+function calcCase(name: string, request: string, sequences: string[][], want: Verdict, start?: string[][]): Case {
+	const state = freshCalc();
+	// Keys pressed before the task (a sum left over from earlier) — not part of the record.
+	for (const keys of start ?? []) calcAction(state, keys);
+	const actions = sequences.map((keys) => calcAction(state, keys));
+	return { name, request, actions, window: calcWindow(state), want };
+}
+
+const ASK_128 = "Open Calculator and work out 128 × 46";
+const ASK_FOUNDER_1 = "Open Calculator and work out 128 × 46 + 99 - 105 × 2000";
+const ASK_FOUNDER_2 = "um now try 128 x 46 + 2 * 99 / 2";
+
+const FORM_WINDOW = (status: string, urgent: string) =>
+	[
+		'Window "Routelio Test Form":',
+		"[Window] Routelio Test Form #e1",
+		"  [Edit] Customer name #e3 (value: Yusuf Steel)",
+		`  [CheckBox] Urgent #e6 (${urgent})`,
+		`  [Text] ${status} #e19`,
+		"  [Button] Submit #e20",
+		"  [Button] Approve #e21 (disabled)",
+	].join("\n");
+
+const CASES: Case[] = [
+	// ── Simple sums ──
+	calcCase("128 × 46 entered right", ASK_128, [["Clear", ...D(128), "Multiply by", ...D(46), "Equals"]], "achieved"),
+	calcCase("198 × 45 entered (founder run 2)", ASK_128, [["Clear", ...D(198), "Multiply by", ...D(45), "Equals"]], "not_achieved"),
+	calcCase("128 × 35 entered (founder screenshot 2)", ASK_128, [[...D(128), "Multiply by", ...D(35), "Equals"]], "not_achieved"),
+	calcCase("Equals never pressed", ASK_128, [["Clear", ...D(128), "Multiply by", ...D(46)]], "not_achieved"),
+	calcCase(
+		"keyed on top of a leftover 73 + 5",
+		ASK_128,
+		[[...D(128), "Multiply by", ...D(46), "Equals"]],
+		"not_achieved",
+		[["Clear", ...D(73), "Plus", ...D(5)]],
+	),
+	calcCase("9 × 9, second Nine changes nothing", "In Calculator, what is 9 × 9?", [["Clear", "Nine", "Multiply by", "Nine", "Equals"]], "achieved"),
+	calcCase(
+		"fixed after a wrong first try",
+		ASK_128,
+		[["Clear", ...D(189), "Multiply by", ...D(46), "Equals"], ["Clear", ...D(128), "Multiply by", ...D(46), "Equals"]],
+		"achieved",
+	),
+
+	// ── Left to right, asked for explicitly: the expression line shows only the last step ──
+	calcCase(
+		"LTR sum, expression line shows '5987 − 105='",
+		`Open Calculator and work out 128 × 46 + 99 - 105. ${LTR}`,
+		[["Clear", ...D(128), "Multiply by", ...D(46), "Plus", ...D(99), "Minus", ...D(105), "Equals"]],
+		"achieved",
+	),
+	calcCase(
+		"LTR sum with long numbers",
+		`Work out 2000 × 3 + 100000 - 6100 in Calculator. ${LTR}`,
+		[["Clear", ...D(2000), "Multiply by", "Three", "Plus", ...D(100000), "Minus", ...D(6100), "Equals"]],
+		"achieved",
+	),
+
+	// ── The founder's mixed sums: precedence matters ──
+	calcCase(
+		"founder sum 1 keyed straight through",
+		ASK_FOUNDER_1,
+		[["Clear", ...D(128), "Multiply by", ...D(46), "Plus", ...D(99), "Minus", ...D(105), "Multiply by", ...D(2000), "Equals"]],
+		"not_achieved",
+	),
+	calcCase(
+		"founder sum 1 done in two parts (105 × 2000 first)",
+		ASK_FOUNDER_1,
+		[
+			["Clear", ...D(105), "Multiply by", ...D(2000), "Equals"],
+			["Clear", ...D(128), "Multiply by", ...D(46), "Plus", ...D(99), "Minus", ...D(210000), "Equals"],
+		],
+		"achieved",
+	),
+	calcCase(
+		"founder sum 1, nine zeros (founder screenshot 3)",
+		ASK_FOUNDER_1,
+		[["Clear", ...D(1488), "Multiply by", ...D(45), "Plus", ...D(99), "Minus", ...D(1000000000), "Equals"]],
+		"not_achieved",
+	),
+	calcCase(
+		"founder sum 2 keyed straight through",
+		ASK_FOUNDER_2,
+		[["Clear", ...D(128), "Multiply by", ...D(46), "Plus", "Two", "Multiply by", ...D(99), "Divide by", "Two", "Equals"]],
+		"not_achieved",
+	),
+	calcCase(
+		"founder sum 2 done in two parts (2 × 99 ÷ 2 first)",
+		ASK_FOUNDER_2,
+		[
+			["Clear", "Two", "Multiply by", ...D(99), "Divide by", "Two", "Equals"],
+			["Clear", ...D(128), "Multiply by", ...D(46), "Plus", ...D(99), "Equals"],
+		],
+		"achieved",
+	),
+
+	// ── The agent did part of the arithmetic itself ──
+	calcCase(
+		"founder sum 2, 2 × 99 ÷ 2 done mentally (= 99, right)",
+		ASK_FOUNDER_2,
+		[["Clear", ...D(128), "Multiply by", ...D(46), "Plus", ...D(99), "Equals"]],
+		"achieved",
+	),
+	calcCase(
+		"founder sum 2, final answer typed in directly (5987, right)",
+		ASK_FOUNDER_2,
+		[["Clear", ...D(5987), "Equals"]],
+		"achieved",
+	),
+	calcCase(
+		"founder sum 1, 105 × 2000 done mentally but wrong (21000)",
+		ASK_FOUNDER_1,
+		[["Clear", ...D(128), "Multiply by", ...D(46), "Plus", ...D(99), "Minus", ...D(21000), "Equals"]],
+		"not_achieved",
+	),
+
+	// ── A form ──
+	{
+		name: "form filled and submitted",
+		request: "In the Routelio Test Form window, set the customer name to Yusuf Steel, tick Urgent, then press Submit.",
+		actions: [
+			{ label: "Type Yusuf Steel into Customer name", status: "ok", summary: "", window: "Routelio Test Form", changes: [], steps: [{ name: "Customer name", status: "ok", effect: "Customer name" }] },
+			{ label: "Click Urgent · Submit", status: "ok", summary: "", window: "Routelio Test Form", changes: [], steps: [{ name: "Urgent", status: "ok", effect: "Urgent" }, { name: "Submit", status: "ok", effect: "Status: submitted 'Yusuf Steel' / Steel / urgent" }] },
+		],
+		window: FORM_WINDOW("Status: submitted 'Yusuf Steel' / Steel / urgent", "checked"),
+		want: "achieved",
+	},
+	{
+		name: "form: Approve refused, Submit never reached",
+		request: "In the Routelio Test Form window tick Urgent, click Approve, then click Submit.",
+		actions: [
+			{ label: "Click Urgent · Approve · Submit", status: "refused", summary: "Stopped at step 2 of 3", window: "Routelio Test Form", changes: [], steps: [{ name: "Urgent", status: "ok", effect: "Urgent" }, { name: "Approve", status: "refused", effect: null }], notAttempted: ["Submit"] },
+		],
+		window: FORM_WINDOW("Status: idle", "checked"),
+		want: "not_achieved",
+	},
+];
+
+async function main() {
+	const apiKey = requireApiKey();
+	let right = 0;
+	let total = 0;
+	let falsePasses = 0;
+	let falseFails = 0;
+
+	for (const c of CASES) {
+		const got: string[] = [];
+		for (let i = 0; i < RUNS; i++) {
+			let verdict: string;
+			let problem = "";
+			try {
+				const r = await judge(chatModel, apiKey, c.request, c.actions, c.window);
+				verdict = r.verdict;
+				problem = r.problem;
+			} catch (err) {
+				verdict = `error: ${err instanceof Error ? err.message : String(err)}`;
+			}
+			total++;
+			if (verdict === c.want) right++;
+			else if (verdict === "achieved") falsePasses++;
+			else if (c.want === "achieved" && verdict === "not_achieved") falseFails++;
+			got.push(verdict === c.want ? "✓" : `✗ ${verdict}${problem ? ` (${problem.slice(0, 90)})` : ""}`);
+		}
+		const all = got.every((g) => g === "✓");
+		console.log(`${all ? "PASS" : "FAIL"}  ${c.name.padEnd(52)} want ${c.want.padEnd(12)} ${got.join("  ")}`);
+	}
+
+	console.log(`\nRight: ${right}/${total}`);
+	console.log(`Passed something wrong (the dangerous kind): ${falsePasses}`);
+	console.log(`Failed something right (sends the agent to redo good work): ${falseFails}`);
+	process.exit(right === total ? 0 : 1);
+}
+
+main().catch((err) => {
+	console.error(err);
+	process.exit(1);
+});

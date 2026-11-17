@@ -23,14 +23,31 @@ import { resetTurnGuard } from "./tools/turn-guard.js";
 // (gpt-4o-mini hallucinated on big windows like VS Code). Still cheap for
 // testing: $0.75/M input, $4.50/M output, $0.075/M cached, 1.1M context.
 // Custom Model object because pi-ai's getModel() doesn't expose it with our
-// preferred settings; the openai-completions provider auto-handles OpenAI.
-export const chatModel: Model<"openai-completions"> = {
+// preferred settings.
+/**
+ * How hard the agent thinks before each step. "low" by default; set
+ * ROUTELIO_AGENT_THINKING=off to trade correctness for ~1-2s less per turn.
+ */
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"] as const;
+type AgentThinking = (typeof THINKING_LEVELS)[number];
+const AGENT_THINKING: AgentThinking = (THINKING_LEVELS as readonly string[]).includes(process.env.ROUTELIO_AGENT_THINKING ?? "")
+	? (process.env.ROUTELIO_AGENT_THINKING as AgentThinking)
+	: "low";
+
+export const chatModel: Model<"openai-responses"> = {
 	id: "gpt-5.4-mini",
 	name: "GPT-5.4 Mini",
-	api: "openai-completions",
+	// Reason: the Responses API, not Chat Completions — OpenAI rejects tools
+	// combined with reasoning on /v1/chat/completions for this model ("Function
+	// tools with reasoning_effort are not supported"). Same model, same price.
+	api: "openai-responses",
 	provider: "openai",
 	baseUrl: "https://api.openai.com/v1",
-	reasoning: false,
+	// Reason: on, at a low level (see AGENT_THINKING below). Measured on the
+	// founder's mixed sums: with reasoning off the model keyed "128 × 46 + 99
+	// − 105 × 2000" straight through every time, even after being told
+	// exactly what was wrong, or typed an answer it had worked out itself.
+	reasoning: true,
 	input: ["text"],
 	cost: { input: 0.75, output: 4.5, cacheRead: 0.075, cacheWrite: 0 },
 	contextWindow: 1_100_000,
@@ -106,7 +123,7 @@ export function createAgent(): Agent {
 		initialState: {
 			systemPrompt: SYSTEM_PROMPT,
 			model: chatModel,
-			thinkingLevel: "off",
+			thinkingLevel: AGENT_THINKING,
 			tools: [listWindows, getScreenContext, whatHappened, searchMemory, openApplication, clickElement, typeText, pressKey],
 		},
 		// Reason: Provide the API key explicitly via callback.

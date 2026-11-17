@@ -12,7 +12,7 @@
  */
 
 import type { Agent, AgentEvent } from "@mariozechner/pi-agent-core";
-import type { Model } from "@mariozechner/pi-ai";
+import type { Api, Model } from "@mariozechner/pi-ai";
 import { checkResult, wasDelivered, type ActionRecord, type ResultCheck } from "./result-check.js";
 
 /** How many times a failed check may send the agent back to fix things. */
@@ -76,12 +76,30 @@ export function ownUpPrompt(check: ResultCheck): string {
 }
 
 /**
+ * Run one agent prompt and fail loudly if the model call failed.
+ *
+ * Reason: pi-agent-core does not throw when the model returns an error — it
+ * stores it on the last message and resolves normally. Found when an API
+ * change made every call fail: the agent "finished" with no reply, no tool
+ * calls and no error anywhere, and the app would have shown a blank answer.
+ */
+export async function promptOrThrow(agent: Agent, text: string): Promise<void> {
+	await agent.prompt(text);
+	const last = agent.state.messages[agent.state.messages.length - 1] as
+		| { role?: string; stopReason?: string; errorMessage?: string }
+		| undefined;
+	if (last?.role === "assistant" && last.stopReason === "error") {
+		throw new Error(last.errorMessage || "The model call failed.");
+	}
+}
+
+/**
  * @param request  the user's own words (what the result is judged against)
  * @param prompt   what is sent to the agent (the request plus screen context)
  */
 export async function runTask(
 	agent: Agent,
-	model: Model<"openai-completions">,
+	model: Model<Api>,
 	apiKey: string,
 	request: string,
 	prompt: string,
@@ -96,7 +114,7 @@ export async function runTask(
 	});
 
 	try {
-		await agent.prompt(prompt);
+		await promptOrThrow(agent, prompt);
 
 		// Reason: nothing was changed, so there is no result to check — and
 		// asking a model "was it done?" about a refusal would only invite it
@@ -113,7 +131,7 @@ export async function runTask(
 			repairs++;
 			onCheck?.({ type: "result_check", phase: "retrying", check });
 			const before = actions.length;
-			await agent.prompt(repairPrompt(check));
+			await promptOrThrow(agent, repairPrompt(check));
 			const redone = actions.slice(before);
 			// The agent explained instead of acting: the mismatch stands.
 			if (!redone.some(wasDelivered)) break;
@@ -124,7 +142,7 @@ export async function runTask(
 		// agent's last (possibly cheerful) message. It is told to stop acting
 		// and say so. The feed shows the failed check either way.
 		if (check.verdict === "not_achieved") {
-			await agent.prompt(ownUpPrompt(check));
+			await promptOrThrow(agent, ownUpPrompt(check));
 		}
 
 		onCheck?.({ type: "result_check", phase: "final", check });
