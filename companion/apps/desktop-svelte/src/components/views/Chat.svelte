@@ -3,9 +3,10 @@
   import { AlertCircle, ArrowUp, Plus, RotateCw, Square } from 'lucide-svelte';
   import { clsx } from 'clsx';
   import { backend, busy, ensureBackend, items, newChat, send, stop } from '../../lib/agent/session';
-  import type { Item, Step } from '../../lib/agent/turn';
+  import type { CheckItem, Item, Step } from '../../lib/agent/turn';
   import { renderMarkdown } from '../../lib/markdown';
   import StepFeed from './chat/StepFeed.svelte';
+  import CheckRow from './chat/CheckRow.svelte';
 
   const { isDarkMode } = $props<{ isDarkMode: boolean }>();
 
@@ -21,7 +22,10 @@
     'Which windows do I have open?'
   ];
 
-  type Block = { kind: 'steps'; id: string; steps: Step[] } | { kind: 'text'; item: Exclude<Item, Step> };
+  type Block =
+    | { kind: 'steps'; id: string; steps: Step[] }
+    | { kind: 'check'; item: CheckItem }
+    | { kind: 'text'; item: Exclude<Item, Step | CheckItem> };
 
   // Consecutive steps are drawn as one feed, so a task reads as a single
   // timeline instead of a stack of separate cards.
@@ -32,6 +36,8 @@
         const last = out[out.length - 1];
         if (last?.kind === 'steps') last.steps.push(item);
         else out.push({ kind: 'steps', id: item.id, steps: [item] });
+      } else if (item.kind === 'check') {
+        out.push({ kind: 'check', item });
       } else {
         out.push({ kind: 'text', item });
       }
@@ -151,6 +157,8 @@
       {#each blocks as block (block.kind === 'steps' ? block.id : block.item.id)}
         {#if block.kind === 'steps'}
           <StepFeed steps={block.steps} {isDarkMode} />
+        {:else if block.kind === 'check'}
+          <CheckRow check={block.item} {isDarkMode} />
         {:else if block.item.kind === 'user'}
           <div
             class={clsx(

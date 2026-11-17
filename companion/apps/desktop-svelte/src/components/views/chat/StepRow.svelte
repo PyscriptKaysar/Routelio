@@ -13,14 +13,16 @@
     if (step.tone === 'blocked' || step.tone === 'error') open = true;
   });
 
-  const hasDetail = $derived(!!step.summary || step.changes.length > 0);
+  const hasDetail = $derived(!!step.summary || step.changes.length > 0 || step.subSteps.length > 0);
 
   // Colour comes from the tone, and the tone comes from the engine's verdict.
+  // Reason: a step that landed is neutral, not green. Green is kept for one
+  // thing — the result check saying the outcome matches the request.
   const tone = $derived(
     {
       running: { text: 'text-indigo-400', ring: 'border-indigo-500/40 bg-indigo-500/10' },
       done: step.acts
-        ? { text: 'text-emerald-400', ring: 'border-emerald-500/40 bg-emerald-500/10' }
+        ? { text: isDarkMode ? 'text-neutral-300' : 'text-neutral-600', ring: isDarkMode ? 'border-white/20 bg-white/5' : 'border-neutral-300 bg-neutral-100' }
         : { text: 'text-neutral-500', ring: isDarkMode ? 'border-white/10 bg-white/5' : 'border-neutral-200 bg-neutral-100' },
       caution: { text: 'text-amber-400', ring: 'border-amber-500/40 bg-amber-500/10' },
       blocked: { text: 'text-rose-400', ring: 'border-rose-500/40 bg-rose-500/10' },
@@ -120,7 +122,36 @@
           {step.summary}
         </p>
       {/if}
-      {#if step.changes.length > 0}
+      {#if step.subSteps.length > 0}
+        <ol class="mt-1.5 space-y-0.5 text-[12px] leading-5">
+          {#each step.subSteps as sub, i}
+            <li class="flex gap-2">
+              <span class="w-5 shrink-0 text-right font-mono text-[10px] leading-5 text-neutral-600">{i + 1}</span>
+              <span class={clsx('shrink-0', isDarkMode ? 'text-neutral-300' : 'text-neutral-700')}>{sub.name}</span>
+              <span class="text-neutral-600">→</span>
+              <span
+                class={clsx(
+                  'min-w-0 break-words',
+                  sub.tone === 'blocked' || sub.tone === 'error'
+                    ? 'text-rose-400'
+                    : sub.tone === 'caution'
+                      ? 'text-amber-400/90'
+                      : 'text-neutral-500'
+                )}
+              >
+                {sub.effect || '—'}
+              </span>
+            </li>
+          {/each}
+          {#each step.notAttempted as name}
+            <li class="flex gap-2 text-neutral-600">
+              <span class="w-5 shrink-0"></span>
+              <span class="line-through">{name}</span>
+              <span>not attempted</span>
+            </li>
+          {/each}
+        </ol>
+      {:else if step.changes.length > 0}
         <ul class="mt-1.5 space-y-0.5 font-mono text-[11px] leading-5">
           {#each step.changes as line}
             <li class={clsx('break-words', changeClass(line))}>{line}</li>

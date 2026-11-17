@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSseParser } from './sse';
-import { applyEvent, labelForStart, settle, type Item, type Step, type UiEvent } from './turn';
+import { applyEvent, labelForStart, settle, type CheckItem, type Item, type Step, type UiEvent } from './turn';
 
 describe('SSE parser', () => {
   it('emits a frame only once it is complete', () => {
@@ -41,10 +41,12 @@ function run(events: UiEvent[]): Item[] {
 const stepOf = (items: Item[], id: string) => items.find((i) => i.kind === 'step' && i.id === id) as Step;
 
 describe('turn reducer — the verdict decides the colour', () => {
-  it('a verified action is done', () => {
+  it('a step that landed is "done" — never "verified"', () => {
+    // "Verified" is reserved for the result check. Seven "verified" ticks on a
+    // sum that pressed the wrong digits is what the founder saw.
     const s = stepOf(run([start('1', 'click_element'), actionEnd('1', 'ok')]), '1');
     expect(s.tone).toBe('done');
-    expect(s.verdict).toBe('verified');
+    expect(s.verdict).toBe('done');
     expect(s.label).toBe('Click "Approve"');
   });
 
@@ -57,7 +59,7 @@ describe('turn reducer — the verdict decides the colour', () => {
   it.each([
     ['no_change', 'no change'],
     ['unconfirmed', 'unconfirmed'],
-    ['sent', 'sent, not verified']
+    ['sent', 'sent, not checked']
   ])('%s is a caution, not a success', (status, verdict) => {
     const s = stepOf(run([start('1', 'click_element'), actionEnd('1', status)]), '1');
     expect(s.tone).toBe('caution');
@@ -139,5 +141,81 @@ describe('labels while running', () => {
     expect(labelForStart('open_application', { name: 'Calculator' })).toBe('Opening Calculator');
     expect(labelForStart('press_key', { key: 'Enter' })).toBe('Pressing Enter');
     expect(labelForStart('some_new_tool', {})).toBe('some new tool');
+  });
+});
+
+describe('sequences', () => {
+  it('each element keeps its own result, and a stop is visible', () => {
+    const items = run([
+      start('1', 'click_element', { elements: ['Urgent', 'Approve', 'Submit'] }),
+      actionEnd('1', 'refused', {
+        label: 'Click Urgent · Approve · Submit',
+        steps: [
+          { name: 'Urgent', status: 'ok', effect: 'Urgent' },
+          { name: 'Approve', status: 'refused', effect: null }
+        ],
+        notAttempted: ['Submit']
+      })
+    ]);
+    const s = stepOf(items, '1');
+    expect(s.subSteps).toEqual([
+      { name: 'Urgent', tone: 'done', effect: 'Urgent' },
+      { name: 'Approve', tone: 'blocked', effect: 'not done' }
+    ]);
+    expect(s.notAttempted).toEqual(['Submit']);
+    expect(s.tone).toBe('blocked');
+  });
+
+  it('a key that changed nothing says so', () => {
+    const s = stepOf(
+      run([start('1', 'click_element'), actionEnd('1', 'ok', { steps: [{ name: 'Nine', status: 'no_change', effect: null }] })]),
+      '1'
+    );
+    expect(s.subSteps[0]).toEqual({ name: 'Nine', tone: 'caution', effect: 'no visible change' });
+  });
+
+  it('shows the elements while it runs', () => {
+    expect(labelForStart('click_element', { elements: ['One', 'Two'] })).toBe('Clicking One · Two');
+  });
+});
+
+const checks = (items: Item[]) => items.filter((i): i is CheckItem => i.kind === 'check');
+
+describe('result check', () => {
+  it('only an achieved outcome is "verified"', () => {
+    const items = run([
+      { type: 'result_check', phase: 'checking' },
+      { type: 'result_check', phase: 'final', verdict: 'achieved', evidence: 'Display is 5,888' }
+    ]);
+    expect(checks(items)).toHaveLength(1);
+    expect(checks(items)[0]).toMatchObject({ state: 'verified', evidence: 'Display is 5,888' });
+  });
+
+  it('a mismatch carries the problem', () => {
+    const [c] = checks(run([{ type: 'result_check', phase: 'final', verdict: 'not_achieved', problem: 'entered 198 × 45' }]));
+    expect(c).toMatchObject({ state: 'mismatch', problem: 'entered 198 × 45' });
+  });
+
+  it('a missing or unknown verdict is "unclear", never verified', () => {
+    expect(checks(run([{ type: 'result_check', phase: 'final' }]))[0].state).toBe('unclear');
+    expect(checks(run([{ type: 'result_check', phase: 'final', verdict: 'maybe' as never }]))[0].state).toBe('unclear');
+  });
+
+  it('a retry keeps the first verdict above the redone work', () => {
+    const items = run([
+      start('1', 'click_element'),
+      actionEnd('1', 'ok'),
+      { type: 'result_check', phase: 'checking' },
+      { type: 'result_check', phase: 'retrying', verdict: 'not_achieved', problem: 'entered 198 × 45' },
+      start('2', 'click_element'),
+      actionEnd('2', 'ok'),
+      { type: 'result_check', phase: 'checking' },
+      { type: 'result_check', phase: 'final', verdict: 'achieved', evidence: 'Display is 5,888' }
+    ]);
+    expect(items.map((i) => (i.kind === 'check' ? i.state : i.kind))).toEqual(['step', 'retrying', 'step', 'verified']);
+  });
+
+  it('a check still running when the turn ends is not left spinning', () => {
+    expect(checks(settle(run([{ type: 'result_check', phase: 'checking' }]), false))[0].state).toBe('unclear');
   });
 });

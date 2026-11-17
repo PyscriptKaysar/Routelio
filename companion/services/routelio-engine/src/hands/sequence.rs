@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use super::act::{self, ActRequest, ActionKind, Status};
 use super::diff::{self, Changes};
-use super::input::FocusLoan;
+use super::input::{self, FocusLoan};
 use super::resolve::{self, Pick, Target};
 use super::snapshot::Registry;
 
@@ -88,7 +88,9 @@ fn stopped(status: Status) -> bool {
 /// `Ok` here means "every step was delivered, in order, and the window is
 /// different from how it started". It does NOT mean the task was the right
 /// one — that is judged separately, against what the user asked for.
-pub fn overall(steps: &[StepResult], requested: usize, changed: bool) -> (Status, String) {
+/// `closed`: the window is gone at the end (a dialog that was answered). That
+/// is an effect, not "nothing changed" — there is simply no tree left to diff.
+pub fn overall(steps: &[StepResult], requested: usize, changed: bool, closed: bool) -> (Status, String) {
     let Some(last) = steps.last() else {
         return (Status::Refused, "No steps were given, so nothing was done.".to_string());
     };
@@ -113,6 +115,9 @@ pub fn overall(steps: &[StepResult], requested: usize, changed: bool) -> (Status
             Status::Unconfirmed,
             format!("All {requested} steps were delivered, but at least one did not have its expected effect — check the steps below."),
         );
+    }
+    if closed {
+        return (Status::Ok, format!("All {requested} steps were delivered, in order, and the window closed."));
     }
     if !changed {
         return (
@@ -198,9 +203,13 @@ pub fn run(reg: &mut Registry, loan: &mut Option<FocusLoan>, hwnd: isize, reques
         }
     }
 
+    // Reason: when the window itself closed (answering a dialog addressed by
+    // its own title) its session still holds the last tree, so a diff would
+    // say "nothing changed" about a click that worked. Seen in e2e testing.
+    let closed = !input::is_window(hwnd);
     let after = reg.session(hwnd).map(|s| s.lines.clone()).unwrap_or_default();
-    let changes = diff::diff(&before, &after, DIFF_CAP);
-    let (status, summary) = overall(&steps, requested, !changes.is_empty());
+    let changes = if closed { Changes::default() } else { diff::diff(&before, &after, DIFF_CAP) };
+    let (status, summary) = overall(&steps, requested, !changes.is_empty(), closed);
 
     SequenceResult {
         status,
@@ -233,7 +242,7 @@ mod tests {
     #[test]
     fn all_delivered_and_the_window_changed_is_ok() {
         let s = [step("One", Status::Ok), step("Two", Status::Ok)];
-        assert_eq!(overall(&s, 2, true).0, Status::Ok);
+        assert_eq!(overall(&s, 2, true, false).0, Status::Ok);
     }
 
     #[test]
@@ -241,13 +250,13 @@ mod tests {
         // Pressing 9 when the display already shows 9 changes nothing visible
         // and is still a correct key press. Stopping there broke "9 × 9".
         let s = [step("Nine", Status::Ok), step("Multiply by", Status::Ok), step("Nine", Status::NoChange), step("Equals", Status::Ok)];
-        assert_eq!(overall(&s, 4, true).0, Status::Ok);
+        assert_eq!(overall(&s, 4, true, false).0, Status::Ok);
     }
 
     #[test]
     fn a_refusal_stops_it_and_says_what_was_and_was_not_done() {
         let s = [step("One", Status::Ok), step("Approve", Status::Refused)];
-        let (status, summary) = overall(&s, 5, true);
+        let (status, summary) = overall(&s, 5, true, false);
         assert_eq!(status, Status::Refused);
         assert!(summary.contains("step 2 of 5"), "{summary}");
         assert!(summary.contains("1 step before it WAS carried out"), "{summary}");
@@ -257,18 +266,28 @@ mod tests {
     #[test]
     fn a_sequence_that_changes_nothing_is_never_ok() {
         let s = [step("Does nothing", Status::NoChange)];
-        assert_eq!(overall(&s, 1, false).0, Status::NoChange);
+        assert_eq!(overall(&s, 1, false, false).0, Status::NoChange);
     }
 
     #[test]
     fn an_unconfirmed_step_taints_the_whole_sequence() {
         let s = [step("Urgent", Status::Unconfirmed), step("Submit", Status::Ok)];
-        assert_eq!(overall(&s, 2, true).0, Status::Unconfirmed);
+        assert_eq!(overall(&s, 2, true, false).0, Status::Unconfirmed);
+    }
+
+    #[test]
+    fn a_window_that_closed_is_an_effect_not_no_change() {
+        // Clicking OK in a dialog addressed by its own title closes it; there
+        // is no tree left to compare. Reported "no change" before this fix.
+        let s = [step("OK", Status::Ok)];
+        let (status, summary) = overall(&s, 1, false, true);
+        assert_eq!(status, Status::Ok);
+        assert!(summary.contains("window closed"), "{summary}");
     }
 
     #[test]
     fn an_empty_sequence_is_refused() {
-        assert_eq!(overall(&[], 0, false).0, Status::Refused);
+        assert_eq!(overall(&[], 0, false, false).0, Status::Refused);
     }
 
     #[test]

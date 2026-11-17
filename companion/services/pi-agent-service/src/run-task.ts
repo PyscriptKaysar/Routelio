@@ -135,17 +135,23 @@ export async function runTask(
 			const redone = actions.slice(before);
 			// The agent explained instead of acting: the mismatch stands.
 			if (!redone.some(wasDelivered)) break;
-			check = await checkResult(model, apiKey, request, redone, signal);
+			onCheck?.({ type: "result_check", phase: "checking" });
+			// Reason: the whole record, not just the redo — a repair may fix
+			// only the part that was wrong (re-press Submit) and keep the rest.
+			// The checker counts only the last attempt when one restarts.
+			check = await checkResult(model, apiKey, request, actions, signal);
 		}
+
+		// The verdict goes to the feed first, so it sits above whatever the
+		// agent says about it.
+		onCheck?.({ type: "result_check", phase: "final", check });
 
 		// Reason: if it is still wrong, the conversation must not end on the
 		// agent's last (possibly cheerful) message. It is told to stop acting
-		// and say so. The feed shows the failed check either way.
+		// and say so.
 		if (check.verdict === "not_achieved") {
 			await promptOrThrow(agent, ownUpPrompt(check));
 		}
-
-		onCheck?.({ type: "result_check", phase: "final", check });
 		return { check, actions, repairs };
 	} finally {
 		unsubscribe();

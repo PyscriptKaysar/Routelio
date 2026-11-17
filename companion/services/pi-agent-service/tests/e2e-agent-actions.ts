@@ -17,7 +17,8 @@
 
 import "dotenv/config";
 import type { AgentEvent } from "@mariozechner/pi-agent-core";
-import { createAgent } from "../src/agent.js";
+import { chatModel, createAgent, requireApiKey } from "../src/agent.js";
+import { runTask } from "../src/run-task.js";
 import { buildLiveScreenSummary } from "../src/tools/screen-context-summary.js";
 import { releaseForeground } from "../src/tools/engine-client.js";
 import { BYSTANDER, TARGET, desktop, find, makeChecker, openFixture, read, requireEngine, statusLine } from "./fixtures/harness.js";
@@ -52,7 +53,9 @@ async function ask(message: string): Promise<Run> {
 	});
 
 	const summary = await buildLiveScreenSummary();
-	await agent.prompt(summary ? `${message}\n\n${summary}` : message);
+	// Reason: the same path as the app's /chat — agent, result check, repair.
+	const done = await runTask(agent, chatModel, requireApiKey(), message, summary ? `${message}\n\n${summary}` : message);
+	if (done.check) steps.push(`result check → ${done.check.verdict}${done.repairs ? ` (after ${done.repairs} repair)` : ""}`);
 	await releaseForeground();
 
 	const last = agent.state.messages[agent.state.messages.length - 1] as { content?: unknown };

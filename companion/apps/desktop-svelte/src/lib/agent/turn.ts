@@ -2,10 +2,16 @@
  * The transcript model: what one turn of work looks like on screen, and how
  * each event from the agent changes it.
  *
- * Reason: kept free of Svelte and of `fetch` so the rules can be unit-tested —
- * above all the rule that a step's colour comes from the engine's verdict and
- * nothing else. A refused click must never render as a green tick because the
- * tool call itself "succeeded".
+ * Reason: kept free of Svelte and of `fetch` so the rules can be unit-tested.
+ * Two rules matter most:
+ *
+ * 1. A step's colour comes from the engine's verdict and nothing else. A
+ *    refused click must never render as a tick because the tool call itself
+ *    "succeeded".
+ * 2. "Verified" is said about one thing only: the RESULT, after it has been
+ *    checked against what the user asked for. A step that landed is "done" —
+ *    the founder's testing showed seven green "verified" ticks on a sum that
+ *    pressed the wrong digits (docs/fable-run.md, feedback 1).
  */
 
 /** Mirrors `UiEvent` in pi-agent-service/src/ui-events.ts. */
@@ -20,16 +26,30 @@ export type UiEvent =
       isError: boolean;
       details: Record<string, unknown> | null;
       preview: string;
+    }
+  | {
+      type: 'result_check';
+      phase: 'checking' | 'retrying' | 'final';
+      verdict?: 'achieved' | 'not_achieved' | 'unclear';
+      evidence?: string;
+      problem?: string;
     };
 
 /**
  * How a finished step is shown.
- * - done:    it worked and that was verified (or it was a read)
+ * - done:    delivered and it changed the window (or it was a read)
  * - caution: delivered, but not confirmed — unconfirmed / no change / sent
  * - blocked: deliberately not done — refused
  * - error:   it broke
  */
 export type Tone = 'running' | 'done' | 'caution' | 'blocked' | 'error';
+
+/** One element of a sequence: "Two → Display is 12". */
+export interface SubStep {
+  name: string;
+  tone: Tone;
+  effect: string;
+}
 
 export interface Step {
   kind: 'step';
@@ -46,6 +66,28 @@ export interface Step {
   summary: string;
   changes: string[];
   tookMs: number | null;
+  /** For a sequence: each element in order, with what it did. */
+  subSteps: SubStep[];
+  /** For a sequence that stopped early: the elements never attempted. */
+  notAttempted: string[];
+}
+
+/**
+ * The check of the finished task against what the user asked for.
+ * - checking: looking at the window
+ * - retrying: it didn't match; the agent was sent back to fix it
+ * - verified / mismatch / unclear: the verdict that stands
+ */
+export type CheckState = 'checking' | 'retrying' | 'verified' | 'mismatch' | 'unclear';
+
+export interface CheckItem {
+  kind: 'check';
+  id: string;
+  state: CheckState;
+  /** What the window shows that settles it. */
+  evidence: string;
+  /** What is wrong, when it doesn't match. */
+  problem: string;
 }
 
 export interface TextItem {
@@ -56,7 +98,7 @@ export interface TextItem {
   streaming?: boolean;
 }
 
-export type Item = TextItem | Step;
+export type Item = TextItem | Step | CheckItem;
 
 const ACTION_TOOLS = new Set(['click_element', 'type_text', 'press_key', 'open_application']);
 
@@ -85,8 +127,10 @@ export function labelForStart(tool: string, args: Record<string, unknown>): stri
       return str(args.query) ? `Searching memory for “${clip(str(args.query), 32)}”` : 'Searching memory';
     case 'open_application':
       return `Opening ${clip(str(args.name)) || 'an app'}`;
-    case 'click_element':
-      return 'Clicking';
+    case 'click_element': {
+      const names = Array.isArray(args.elements) ? args.elements.map(String) : [];
+      return names.length > 0 ? `Clicking ${clip(names.join(' · '), 60)}` : 'Clicking';
+    }
     case 'type_text':
       return `Typing “${clip(str(args.text), 32)}”`;
     case 'press_key':
@@ -96,23 +140,38 @@ export function labelForStart(tool: string, args: Record<string, unknown>): stri
   }
 }
 
+// Reason: a step that landed is "done", not "verified" — see rule 2 above.
 const VERDICTS: Record<string, { tone: Tone; verdict: string }> = {
-  ok: { tone: 'done', verdict: 'verified' },
+  ok: { tone: 'done', verdict: 'done' },
   unconfirmed: { tone: 'caution', verdict: 'unconfirmed' },
-  sent: { tone: 'caution', verdict: 'sent, not verified' },
+  sent: { tone: 'caution', verdict: 'sent, not checked' },
   no_change: { tone: 'caution', verdict: 'no change' },
   refused: { tone: 'blocked', verdict: 'not done' },
   failed: { tone: 'error', verdict: 'failed' }
 };
+
+/** Unknown status → caution, never "done". A verdict this UI has never heard of must not show up as a tick. */
+function verdictFor(status: unknown): { tone: Tone; verdict: string } {
+  return VERDICTS[str(status)] ?? { tone: 'caution', verdict: str(status) || 'unknown' };
+}
+
+function subStepsOf(raw: unknown): SubStep[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((s) => {
+    const r = (s ?? {}) as Record<string, unknown>;
+    const { tone } = verdictFor(r.status);
+    const effect =
+      tone === 'blocked' || tone === 'error' ? 'not done' : str(r.effect) || (r.status === 'no_change' ? 'no visible change' : '');
+    return { name: str(r.name), tone, effect };
+  });
+}
 
 /** Fold a finished tool call into its step. */
 function finishStep(step: Step, event: Extract<UiEvent, { type: 'tool_end' }>): Step {
   const d = event.details ?? {};
 
   if (d.kind === 'action') {
-    // Reason: unknown status → caution, never "done". If the engine ever
-    // adds a verdict this UI doesn't know, it must not show up as a tick.
-    const v = VERDICTS[str(d.status)] ?? { tone: 'caution' as Tone, verdict: str(d.status) || 'unknown' };
+    const v = verdictFor(d.status);
     return {
       ...step,
       label: str(d.label) || step.label,
@@ -121,7 +180,9 @@ function finishStep(step: Step, event: Extract<UiEvent, { type: 'tool_end' }>): 
       foreground: d.foreground === true,
       summary: str(d.summary),
       changes: Array.isArray(d.changes) ? d.changes.map(String) : [],
-      tookMs: typeof d.tookMs === 'number' && d.tookMs > 0 ? d.tookMs : null
+      tookMs: typeof d.tookMs === 'number' && d.tookMs > 0 ? d.tookMs : null,
+      subSteps: subStepsOf(d.steps),
+      notAttempted: Array.isArray(d.notAttempted) ? d.notAttempted.map(String) : []
     };
   }
 
@@ -137,6 +198,17 @@ function finishStep(step: Step, event: Extract<UiEvent, { type: 'tool_end' }>): 
     verdict = d.source === 'live' ? 'live' : 'from memory';
   }
   return { ...step, label, tone: 'done', verdict, summary: event.preview };
+}
+
+/** The check row's state for an event. */
+function checkStateOf(event: Extract<UiEvent, { type: 'result_check' }>): CheckState {
+  if (event.phase === 'checking') return 'checking';
+  if (event.phase === 'retrying') return 'retrying';
+  if (event.verdict === 'achieved') return 'verified';
+  if (event.verdict === 'not_achieved') return 'mismatch';
+  // Reason: anything else — including a verdict missing altogether — is
+  // "couldn't confirm". Never "verified" by default.
+  return 'unclear';
 }
 
 /** Apply one agent event to the transcript. Returns a new array. */
@@ -171,13 +243,34 @@ export function applyEvent(items: Item[], event: UiEvent): Item[] {
         foreground: null,
         summary: '',
         changes: [],
-        tookMs: null
+        tookMs: null,
+        subSteps: [],
+        notAttempted: []
       };
       return [...items, step];
     }
 
     case 'tool_end':
       return items.map((it) => (it.kind === 'step' && it.id === event.id ? finishStep(it, event) : it));
+
+    case 'result_check': {
+      const item: CheckItem = {
+        kind: 'check',
+        id: `c${items.length}`,
+        state: checkStateOf(event),
+        evidence: event.evidence ?? '',
+        problem: event.problem ?? ''
+      };
+      // Reason: one row per check that updates in place, so "Checking…" turns
+      // into the verdict — unless a retry happened in between, in which case
+      // the first verdict stays in the transcript above the redone work.
+      const lastCheck = [...items].reverse().find((i): i is CheckItem => i.kind === 'check');
+      const live = lastCheck && (lastCheck.state === 'checking' || (lastCheck.state === 'retrying' && item.state === 'checking'));
+      if (live && items[items.length - 1] === lastCheck) {
+        return [...items.slice(0, -1), { ...item, id: lastCheck.id }];
+      }
+      return [...items, item];
+    }
 
     default:
       return items;
@@ -193,6 +286,9 @@ export function settle(items: Item[], stopped: boolean): Item[] {
   return items.map((it) => {
     if (it.kind === 'step' && it.tone === 'running') {
       return { ...it, tone: stopped ? 'blocked' : 'caution', verdict: stopped ? 'stopped' : 'no result' } as Step;
+    }
+    if (it.kind === 'check' && (it.state === 'checking' || it.state === 'retrying')) {
+      return { ...it, state: 'unclear' } as CheckItem;
     }
     if (it.kind === 'assistant' && it.streaming) return { ...it, streaming: false };
     return it;
