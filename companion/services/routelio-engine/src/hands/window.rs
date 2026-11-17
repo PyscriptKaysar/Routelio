@@ -39,6 +39,17 @@ fn rank(wanted: &str, words: &[&str], c: &Candidate) -> Option<u8> {
     if title == wanted {
         return Some(0);
     }
+    // Reason: window lists show "app — title" / "app (title)", and the model
+    // sometimes hands that whole string back. It names one window exactly;
+    // matching it on the app half alone made "ApplicationFrameHost
+    // (Calculator)" ambiguous with every other Store app.
+    if !process.is_empty()
+        && (wanted == format!("{process} ({title})")
+            || wanted == format!("{process} — {title}")
+            || wanted == format!("{process} - {title}"))
+    {
+        return Some(0);
+    }
     // Reason: apps put their own name at an end of the title
     // ("report.txt - Notepad"), so that position means "this IS that app",
     // while a mention in the middle is usually just a document's name.
@@ -179,6 +190,15 @@ mod tests {
     fn identical_titles_resolve_to_the_topmost() {
         let w = [c("Settings", "SystemSettings"), c("Settings", "ApplicationFrameHost")];
         assert_eq!(choose("settings", &w), Choice::One(0));
+    }
+
+    #[test]
+    fn the_app_and_title_form_names_exactly_one_window() {
+        let w = [c("Settings", "ApplicationFrameHost"), c("Calculator", "ApplicationFrameHost")];
+        assert_eq!(choose("ApplicationFrameHost (Calculator)", &w), Choice::One(1));
+        assert_eq!(choose("ApplicationFrameHost — Settings", &w), Choice::One(0));
+        // The app alone is still ambiguous.
+        assert_eq!(choose("ApplicationFrameHost", &w), Choice::Ambiguous(vec![0, 1]));
     }
 
     #[test]

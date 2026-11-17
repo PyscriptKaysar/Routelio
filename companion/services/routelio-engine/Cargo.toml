@@ -54,7 +54,9 @@ windows = { version = "0.62", features = [
     "Win32_System_SystemInformation",
     "Win32_UI_HiDpi",
     # hands: IUIAutomation2::SetAutoSetFocus — act without stealing focus
-    "Win32_UI_Accessibility"
+    "Win32_UI_Accessibility",
+    # hands: DWMWA_CLOAKED — tell real windows from suspended-app ghosts
+    "Win32_Graphics_Dwm"
 ]}
 
 [[bin]]

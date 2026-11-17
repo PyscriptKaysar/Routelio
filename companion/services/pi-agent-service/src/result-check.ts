@@ -1,0 +1,218 @@
+/**
+ * The result check — did the task the user asked for actually get done?
+ *
+ * Reason: the engine verifies each *step* ("this click changed the window").
+ * That is not the same as the *task* being right, and treating it as if it
+ * were is how the app showed seven green ticks and "128 × 46 = 4,480" while
+ * Calculator read `128 × 35 =`. Every step had worked. The wrong buttons had
+ * been pressed.
+ *
+ * So after the agent finishes acting, one more look is taken — a fresh read of
+ * the window — and a separate model call is asked a narrow question: given
+ * what was asked, what was actually entered, and what is on screen now, was it
+ * done? It is told not to do the arithmetic or trust the agent's claims, only
+ * to compare what was entered with what was requested.
+ *
+ * The comparison is deliberately a second opinion on evidence, not the agent
+ * marking its own homework: it sees the engine's record of which elements
+ * were acted on, not the agent's account of it.
+ */
+
+import { completeSimple, type Model } from "@mariozechner/pi-ai";
+import { snapshot, type ActStatus } from "./tools/engine-client.js";
+import { renderTree } from "./tools/screen-utils.js";
+import type { ActionDetails } from "./tools/action-format.js";
+
+export type Verdict = "achieved" | "not_achieved" | "unclear";
+
+export interface ResultCheck {
+	verdict: Verdict;
+	/** What the window shows that settles it. */
+	evidence: string;
+	/** What is wrong, when not achieved. */
+	problem: string;
+}
+
+/** One action as the engine recorded it (the tool's `details`). */
+export type ActionRecord = Pick<
+	ActionDetails,
+	"label" | "status" | "summary" | "window" | "steps" | "notAttempted" | "changes"
+>;
+
+const DELIVERED: ReadonlySet<ActStatus> = new Set(["ok", "unconfirmed", "sent", "no_change"]);
+
+/** Did this action touch the desktop at all? */
+export function wasDelivered(action: ActionRecord): boolean {
+	return DELIVERED.has(action.status) || (action.steps ?? []).some((s) => DELIVERED.has(s.status));
+}
+
+const VERDICT_WORD: Record<ActStatus, string> = {
+	ok: "done",
+	unconfirmed: "done, but not with the expected effect",
+	sent: "keys sent",
+	no_change: "delivered, nothing changed",
+	refused: "REFUSED — not done",
+	failed: "FAILED — not done",
+};
+
+/** The engine's record of what was done, as text for the checker. Pure. */
+export function describeActions(actions: ActionRecord[]): string {
+	if (actions.length === 0) return "(no actions were carried out)";
+	const lines: string[] = [];
+	actions.forEach((a, i) => {
+		lines.push(`${i + 1}. ${a.label}${a.window ? ` — in "${a.window}"` : ""}: ${VERDICT_WORD[a.status]}`);
+		if (a.steps && a.steps.length > 0) {
+			for (const s of a.steps) {
+				const did =
+					s.status === "refused" || s.status === "failed"
+						? "NOT DONE"
+						: (s.effect ?? "(no visible change)");
+				lines.push(`     ${s.name} → ${did}`);
+			}
+		} else if (a.status === "refused" || a.status === "failed") {
+			lines.push(`     ${a.summary}`);
+		} else {
+			for (const c of a.changes.slice(0, 4)) lines.push(`     ${c}`);
+		}
+		if (a.notAttempted && a.notAttempted.length > 0) {
+			lines.push(`     NOT attempted: ${a.notAttempted.join(", ")}`);
+		}
+	});
+	return lines.join("\n");
+}
+
+/**
+ * Read the checker's reply. Pure.
+ *
+ * Reason: anything that isn't a clean "achieved" must not count as one. A
+ * reply that can't be parsed is "unclear" — never a pass.
+ */
+export function parseVerdict(reply: string): ResultCheck {
+	const match = reply.match(/\{[\s\S]*\}/);
+	if (match) {
+		try {
+			const o = JSON.parse(match[0]) as Record<string, unknown>;
+			const v = String(o.verdict ?? "").toLowerCase().replace(/[\s-]+/g, "_");
+			const verdict: Verdict = v === "achieved" ? "achieved" : v === "not_achieved" ? "not_achieved" : "unclear";
+			return {
+				verdict,
+				evidence: typeof o.evidence === "string" ? o.evidence.trim() : "",
+				problem: typeof o.problem === "string" ? o.problem.trim() : "",
+			};
+		} catch {
+			// fall through
+		}
+	}
+	return { verdict: "unclear", evidence: "", problem: "The result check did not return a readable answer." };
+}
+
+export const CHECKER_PROMPT = `You check the work of a desktop assistant. You are given:
+1. what the user asked for,
+2. the actions the assistant actually carried out, in order — the element each one acted on and what it changed,
+3. what the window shows right now.
+
+Decide whether what the user asked for has actually been done.
+
+How to judge:
+- Use only this evidence. What the assistant said about its own work is not evidence.
+- Compare what was ENTERED with what was ASKED, item by item, in order. Read what was entered from the list of elements acted on (item 2). For numbers, check every digit and the number of digits; check every operator and the order.
+- Judge from the list of actions, not from a summary line in the window. Apps often show only the most recent part — a calculator's expression line shows a running total and the last operation (for example "5987 − 105=" after keying 128 × 46 + 99 − 105). That is normal and is NOT a mismatch.
+- If the assistant cleared or reset and started again, only the last attempt counts. Work done in several parts counts as a whole: a part worked out first and its result then used in a later part is fine, as long as the parts together are what was asked.
+- Do not redo long arithmetic to second-guess a result. If the right things were entered and a result is on screen, the screen is the answer.
+- But do check MEANING. A written expression follows the usual rule that × and ÷ are done before + and −. A basic calculator applies each operation in the order it is keyed. So if the user wrote an expression in which a × or ÷ comes AFTER a + or −, and it was keyed straight through in one pass, the result is NOT what the user's expression means — unless the user explicitly asked for it to be keyed in order / left to right. (If every × and ÷ comes before any + or −, keying it straight through is fine.)
+- A step marked REFUSED, FAILED, NOT DONE or NOT attempted was not done.
+- If the request needs a result to be shown and the last step that produces it (such as Equals, Submit, Save) was not carried out, it is not achieved.
+- If the evidence is not enough to tell, the verdict is "unclear".
+
+Reply with one JSON object and nothing else:
+{"verdict":"achieved" | "not_achieved" | "unclear","evidence":"what settles it — quote the window or the actions","problem":"if not achieved: exactly what is wrong and what would be right, e.g. \\"entered 198 × 45, but 128 × 46 was asked for\\"; otherwise an empty string"}`;
+
+// Reason: enough of the window to see a display, a status line or a form's
+// fields; small enough that the check stays cheap.
+const WINDOW_CHARS = 4_000;
+const MAX_WINDOWS = 2;
+
+/** Read the windows that were acted on, as they are right now. */
+async function windowsNow(actions: ActionRecord[], signal?: AbortSignal): Promise<string> {
+	const titles: string[] = [];
+	for (const a of [...actions].reverse()) {
+		if (a.window && wasDelivered(a) && !titles.includes(a.window)) titles.push(a.window);
+		if (titles.length >= MAX_WINDOWS) break;
+	}
+	const parts: string[] = [];
+	for (const title of titles) {
+		const out = await snapshot(title, signal);
+		parts.push(
+			out.ok
+				? `Window "${out.snapshot.windowName}":\n${renderTree(out.snapshot.tree, WINDOW_CHARS)}`
+				: `Window "${title}": could not be read (${out.error})`,
+		);
+	}
+	return parts.length > 0 ? parts.join("\n\n") : "(no window could be read)";
+}
+
+/** Build the checker's input. Exported for tests. */
+export function checkerInput(request: string, actions: ActionRecord[], windows: string): string {
+	return [
+		"WHAT THE USER ASKED FOR:",
+		request.trim(),
+		"",
+		"WHAT THE ASSISTANT ACTUALLY DID (the engine's record):",
+		describeActions(actions),
+		"",
+		"WHAT THE WINDOW SHOWS NOW:",
+		windows,
+	].join("\n");
+}
+
+/**
+ * The judgement itself: request + record + window text → verdict.
+ * Separate from reading the window so it can be evaluated on recorded cases
+ * (tests/eval-result-check.ts). Throws on a model error.
+ *
+ * Reason for `reasoning: "low"`: measured on this model. Asked what a keyed
+ * sequence evaluates to, it answered 177435795 with reasoning off and
+ * 11764000 (correct) with it on, for a tenth of a cent. A checker that can't
+ * follow a key sequence would just add noise.
+ */
+export async function judge(
+	model: Model<"openai-completions">,
+	apiKey: string,
+	request: string,
+	actions: ActionRecord[],
+	windows: string,
+	signal?: AbortSignal,
+): Promise<ResultCheck> {
+	const reply = await completeSimple(
+		{ ...model, reasoning: true },
+		{
+			systemPrompt: CHECKER_PROMPT,
+			messages: [{ role: "user", content: checkerInput(request, actions, windows), timestamp: Date.now() }],
+		},
+		{ apiKey, maxTokens: 4_000, reasoning: "low", signal },
+	);
+	if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the model call failed");
+	const text = reply.content
+		.filter((p): p is { type: "text"; text: string } => p.type === "text")
+		.map((p) => p.text)
+		.join("");
+	return parseVerdict(text);
+}
+
+/** Read the window and ask whether the request was carried out. Never throws — a failed check is "unclear". */
+export async function checkResult(
+	model: Model<"openai-completions">,
+	apiKey: string,
+	request: string,
+	actions: ActionRecord[],
+	signal?: AbortSignal,
+): Promise<ResultCheck> {
+	try {
+		const windows = await windowsNow(actions, signal);
+		return await judge(model, apiKey, request, actions, windows, signal);
+	} catch (err) {
+		if (signal?.aborted) throw err;
+		const why = err instanceof Error ? err.message : String(err);
+		return { verdict: "unclear", evidence: "", problem: `The result check could not run (${why}).` };
+	}
+}

@@ -27,6 +27,10 @@ use crate::uia::{self, UINode};
 /// it's bounded; the least recently used is dropped first.
 const MAX_SESSIONS: usize = 8;
 
+/// A just-restored window with fewer elements than this is still waking up
+/// (only its frame and title bar exist yet).
+const WAKING_UP_BELOW: usize = 8;
+
 pub struct Session {
     pub hwnd: isize,
     pub title: String,
@@ -41,6 +45,8 @@ pub struct Session {
 }
 
 pub struct Snapshot {
+    /// The window had been minimised and was brought back (unfocused) to be read.
+    pub restored: bool,
     pub hwnd: isize,
     pub title: String,
     pub app: Option<String>,
@@ -172,7 +178,27 @@ impl Registry {
     }
 
     /// Walk a window now, stamp refs on every node, and remember the elements.
+    ///
+    /// A minimised window is restored first — without taking focus — because
+    /// a minimised window has nothing to read. A Store app needs a moment to
+    /// wake up after that, so the walk is repeated until its content is back.
     pub fn snapshot(&mut self, hwnd: isize, max_depth: Option<usize>) -> Result<Snapshot, String> {
+        let restored = input::restore_if_minimised(hwnd);
+        let mut snap = self.snapshot_once(hwnd, max_depth)?;
+        if restored {
+            for _ in 0..8 {
+                if self.session(hwnd).map(|s| s.lines.len()).unwrap_or(0) > WAKING_UP_BELOW {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                snap = self.snapshot_once(hwnd, max_depth)?;
+            }
+        }
+        snap.restored = restored;
+        Ok(snap)
+    }
+
+    fn snapshot_once(&mut self, hwnd: isize, max_depth: Option<usize>) -> Result<Snapshot, String> {
         let started = Instant::now();
         if !input::is_window(hwnd) {
             self.sessions.remove(&hwnd);
@@ -265,6 +291,7 @@ impl Registry {
         );
 
         Ok(Snapshot {
+            restored: false,
             hwnd,
             title,
             app: capture.app_name,

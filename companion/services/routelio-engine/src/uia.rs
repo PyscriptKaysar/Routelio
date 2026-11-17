@@ -306,16 +306,19 @@ fn ensure_window_root(
                 }
             }
             Err(_) => {
-                // No more parents - use what we have
-                warn!("Reached root without finding Window, using current element");
-                return Ok(current);
+                // Reason: return the element we were GIVEN, not the last
+                // parent reached. The last parent is the desktop root — so a
+                // top-level element that isn't a Window (a suspended app's
+                // CoreWindow) used to be "captured" as the entire desktop.
+                warn!("Reached root without finding Window, using the original element");
+                return Ok(element.clone());
             }
         }
     }
     
-    // Safety fallback
-    warn!("Walked up 10 levels without finding Window, using current element");
-    Ok(current)
+    // Safety fallback — same reasoning: never hand back an arbitrary ancestor.
+    warn!("Walked up 10 levels without finding Window, using the original element");
+    Ok(element.clone())
 }
 
 /// Quick check to get foreground window info WITHOUT full tree capture

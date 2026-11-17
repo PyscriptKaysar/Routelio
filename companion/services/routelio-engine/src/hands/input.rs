@@ -4,14 +4,19 @@
 //! # Reason
 //! Pattern actions need no focus and no cursor, so they can run behind the
 //! window the user is working in. Raw keystrokes can't — Windows delivers them
-//! to whatever is in front. So this tier *borrows* the foreground: it waits
-//! for the user to pause, takes focus, acts, and hands focus and the cursor
-//! back. The loan is always reported, never silent.
+//! to whatever is in front. So this tier *borrows* the foreground: it takes
+//! focus, acts, and hands focus and the cursor back. The loan is always
+//! reported, never silent.
+//!
+//! (An earlier version first waited for the user to stop typing and refused
+//! if they didn't. The founder tried it and didn't want it: it refused when
+//! it shouldn't have, and a keypress that was asked for should just happen.)
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -23,7 +28,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    SetCursorPos, SetForegroundWindow, ShowWindow, GA_ROOTOWNER, SW_RESTORE,
+    SetCursorPos, SetForegroundWindow, ShowWindow, GA_ROOTOWNER, SW_RESTORE, SW_SHOWNOACTIVATE,
 };
 use windows::core::BOOL;
 
@@ -81,11 +86,49 @@ pub fn cursor() -> (i32, i32) {
     (p.x, p.y)
 }
 
-/// Every visible, titled top-level window: `(hwnd, title)`.
+/// Is this window hidden by the compositor even though it claims to be visible?
+///
+/// # Reason
+/// When a Store app (Calculator, Settings) is minimised, Windows suspends it
+/// and leaves a second, *cloaked* top-level window with the same title.
+/// `IsWindowVisible` says yes to it. Matched by name, it was picked instead of
+/// the real window, and walking it climbed to the entire desktop — 784
+/// elements, taskbar included, returned as "Calculator". Every ref the agent
+/// held then failed, and so did bringing "the window" to the front.
+fn is_cloaked(h: HWND) -> bool {
+    let mut cloaked: u32 = 0;
+    let ok = unsafe {
+        DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, std::mem::size_of::<u32>() as u32)
+    };
+    ok.is_ok() && cloaked != 0
+}
+
+pub fn is_minimised(h: isize) -> bool {
+    unsafe { IsIconic(hwnd(h)) }.as_bool()
+}
+
+/// Un-minimise a window WITHOUT giving it the foreground. Returns true if it
+/// had been minimised.
+///
+/// # Reason
+/// A minimised window has no usable accessibility tree (a Store app is
+/// suspended outright), so nothing in it can be read or operated. It has to
+/// come back on screen — but it doesn't have to take the user's focus.
+pub fn restore_if_minimised(h: isize) -> bool {
+    if !is_minimised(h) {
+        return false;
+    }
+    unsafe {
+        let _ = ShowWindow(hwnd(h), SW_SHOWNOACTIVATE);
+    }
+    true
+}
+
+/// Every real, titled top-level window, front to back: `(hwnd, title)`.
 pub fn visible_windows() -> Vec<(isize, String)> {
     unsafe extern "system" fn each(h: HWND, lparam: LPARAM) -> BOOL {
         let out = &mut *(lparam.0 as *mut Vec<(isize, String)>);
-        if IsWindowVisible(h).as_bool() {
+        if IsWindowVisible(h).as_bool() && !is_cloaked(h) {
             let title = window_title(raw(h));
             if !title.is_empty() {
                 out.push((raw(h), title));
@@ -118,22 +161,6 @@ pub fn user_idle_ms() -> u64 {
         return u64::MAX;
     }
     unsafe { GetTickCount() }.wrapping_sub(info.dwTime) as u64
-}
-
-/// Wait until the user has been quiet for `quiet_ms`, giving up after
-/// `max_wait_ms`. Returns false if they never paused — the caller must then
-/// refuse rather than take the keyboard out from under them.
-pub fn wait_for_user_pause(quiet_ms: u64, max_wait_ms: u64) -> bool {
-    let deadline = Instant::now() + Duration::from_millis(max_wait_ms);
-    loop {
-        if user_idle_ms() >= quiet_ms {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }
 
 fn mark_injected() {

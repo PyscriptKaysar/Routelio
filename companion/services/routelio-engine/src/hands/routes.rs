@@ -4,6 +4,7 @@
 //! |------------------|---------------------------------------------------------|
 //! | `POST /snapshot` | live tree of a named window, every node carrying a ref   |
 //! | `POST /act`      | act on a ref; returns a verified outcome + what changed  |
+//! | `POST /do`       | a sequence of actions on one window, by name or ref      |
 //! | `POST /keys`     | key combo or text to a window (borrows the foreground)   |
 //! | `POST /release`  | return a foreground still on loan                        |
 //! | `GET  /desktop`  | foreground window, cursor, user idle time                |
@@ -16,6 +17,8 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use super::act::{ActRequest, ActResult, ActionKind, KeyInput, Status};
+use super::resolve;
+use super::sequence::{SequenceResult, StepRequest};
 use super::{diff, input, Hands};
 
 #[derive(Serialize)]
@@ -48,6 +51,8 @@ struct SnapshotResponse {
     tree: crate::uia::UINode,
     captured_at: String,
     took_ms: u64,
+    /// True when the window was minimised and had to be brought back to be read.
+    restored: bool,
 }
 
 async fn snapshot(
@@ -62,6 +67,7 @@ async fn snapshot(
             tree: s.tree,
             captured_at: chrono::Utc::now().to_rfc3339(),
             took_ms: s.took_ms,
+            restored: s.restored,
         })),
         // Reason: 409 vs 404 lets the agent tell "that name fits several
         // windows" from "no such window" without parsing the sentence.
@@ -94,6 +100,45 @@ async fn act(State(hands): State<Hands>, Json(body): Json<ActBody>) -> Result<Js
     };
     let req = ActRequest { r, kind: body.action, text: body.text, replace: body.replace };
     hands.act(req).await.map(Json).map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+fn default_action() -> ActionKind {
+    ActionKind::Click
+}
+
+#[derive(Deserialize)]
+struct DoStep {
+    /// An element's name as it appears in the tree, or a ref written `#e12`.
+    target: String,
+    #[serde(default = "default_action")]
+    action: ActionKind,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    replace: bool,
+}
+
+#[derive(Deserialize)]
+struct DoBody {
+    window: String,
+    steps: Vec<DoStep>,
+}
+
+async fn do_sequence(State(hands): State<Hands>, Json(body): Json<DoBody>) -> Result<Json<SequenceResult>, Failure> {
+    let steps = body
+        .steps
+        .into_iter()
+        .map(|s| StepRequest {
+            target: resolve::parse_target(&s.target),
+            role: s.role,
+            kind: s.action,
+            text: s.text,
+            replace: s.replace,
+        })
+        .collect();
+    hands.sequence(body.window, steps).await.map(Json).map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 #[derive(Deserialize)]
@@ -189,6 +234,7 @@ pub fn router(hands: Hands) -> Router {
     Router::new()
         .route("/snapshot", post(snapshot))
         .route("/act", post(act))
+        .route("/do", post(do_sequence))
         .route("/keys", post(keys))
         .route("/release", post(release))
         .route("/desktop", get(desktop))

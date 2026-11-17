@@ -17,6 +17,8 @@ pub mod identity;
 pub mod input;
 pub mod keys;
 pub mod routes;
+pub mod resolve;
+pub mod sequence;
 pub mod snapshot;
 pub mod strategy;
 pub mod window;
@@ -29,6 +31,7 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 use act::{ActRequest, ActResult, KeyInput, Status};
 use input::FocusLoan;
+use sequence::{SequenceResult, StepRequest};
 use snapshot::{Registry, Snapshot};
 use window::Found;
 
@@ -46,6 +49,11 @@ enum Job {
         window: String,
         what: KeyInput,
         reply: oneshot::Sender<ActResult>,
+    },
+    Sequence {
+        window: String,
+        steps: Vec<StepRequest>,
+        reply: oneshot::Sender<SequenceResult>,
     },
     Release {
         reply: oneshot::Sender<bool>,
@@ -86,7 +94,7 @@ fn run(rx: mpsc::Receiver<Job>) {
             }
             Job::Act { req, reply } => {
                 let result = act::act(&mut registry, &mut loan, req);
-                info!("act -> {:?} via {:?}: {}", result.status, result.method, result.summary);
+                info!("act -> {:?} via {:?} on {:?}: {}", result.status, result.method, result.target, result.summary);
                 let _ = reply.send(result);
             }
             Job::Keys { window, what, reply } => {
@@ -95,6 +103,20 @@ fn run(rx: mpsc::Receiver<Job>) {
                     Found::Problem { message, .. } => ActResult::stopped(Status::Refused, message, None, None),
                 };
                 info!("keys -> {:?}: {}", result.status, result.summary);
+                let _ = reply.send(result);
+            }
+            Job::Sequence { window, steps, reply } => {
+                let result = match window::find(&window) {
+                    Found::Window(hwnd, _) => sequence::run(&mut registry, &mut loan, hwnd, steps),
+                    Found::Problem { message, .. } => SequenceResult::refused(message, None, steps.len()),
+                };
+                info!(
+                    "do -> {:?} ({} of {} steps): {}",
+                    result.status,
+                    result.steps.len(),
+                    result.requested,
+                    result.steps.iter().map(|s| format!("{}={:?}", s.requested, s.status)).collect::<Vec<_>>().join(", ")
+                );
                 let _ = reply.send(result);
             }
             Job::Release { reply } => {
@@ -133,6 +155,11 @@ impl Hands {
     pub async fn act(&self, req: ActRequest) -> Result<ActResult, String> {
         let (reply, rx) = oneshot::channel();
         self.ask(Job::Act { req, reply }, rx).await
+    }
+
+    pub async fn sequence(&self, window: String, steps: Vec<StepRequest>) -> Result<SequenceResult, String> {
+        let (reply, rx) = oneshot::channel();
+        self.ask(Job::Sequence { window, steps, reply }, rx).await
     }
 
     pub async fn keys(&self, window: String, what: KeyInput) -> Result<ActResult, String> {

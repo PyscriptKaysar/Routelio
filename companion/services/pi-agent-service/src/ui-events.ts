@@ -31,6 +31,14 @@ export type UiEvent =
 			details: Record<string, unknown> | null;
 			/** First lines of what the model was told, for the expandable row. */
 			preview: string;
+	  }
+	/** The check of the finished task against what was asked — see run-task.ts. */
+	| {
+			type: "result_check";
+			phase: "checking" | "retrying" | "final";
+			verdict?: "achieved" | "not_achieved" | "unclear";
+			evidence?: string;
+			problem?: string;
 	  };
 
 function textOf(message: unknown): string {

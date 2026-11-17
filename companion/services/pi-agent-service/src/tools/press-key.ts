@@ -3,15 +3,16 @@
  *
  * Reason: keystrokes are the one thing that can't be done behind the user's
  * back — Windows delivers them to whatever is in front. So this is the
- * foreground tier: the engine waits for the user to stop typing, brings the
- * window forward, sends the keys, and gives the foreground back. If the user
- * never pauses it refuses rather than hijack their keyboard.
+ * foreground tier: the engine brings the window forward, sends the keys, and
+ * gives the foreground back straight away. (It no longer waits for the user
+ * to stop typing first — that was tried and not wanted.)
  */
 
 import { Type, type Static } from "@sinclair/typebox";
 import type { AgentTool } from "@mariozechner/pi-agent-core";
-import { sendKeys } from "./engine-client.js";
+import { notDone, sendKeys } from "./engine-client.js";
 import { toToolResult, type ActionDetails } from "./action-format.js";
+import { batchStopped, noteAction } from "./turn-guard.js";
 
 const PressKeyParams = Type.Object({
 	key: Type.String({
@@ -35,18 +36,19 @@ export const pressKey: AgentTool<typeof PressKeyParams, ActionDetails> = {
 	description:
 		"Press a key or keyboard shortcut in a window. Unlike click_element and type_text-with-ref, this needs the " +
 		"REAL keyboard: the window is brought to the front briefly, then focus is handed back. Prefer clicking a " +
-		"button or menu item by ref when one does the same job (it works in the background and is verified). " +
+		"button or menu item by name when one does the same job (it works in the background and is verified). " +
 		"The result lists what changed; if nothing visibly changed it says SENT, which is not proof it worked.",
 	parameters: PressKeyParams,
 
 	async execute(_toolCallId, params, signal) {
 		if (signal?.aborted) throw new Error("Operation aborted");
 
-		const result = await sendKeys(params.window, { keys: params.key }, signal);
-		return toToolResult(
-			`press_key ${params.key} in "${params.window}"`,
-			`Press ${params.key} in ${params.window}`,
-			result,
-		);
+		const label = `Press ${params.key} in ${params.window}`;
+		const stopped = batchStopped();
+		const result = stopped
+			? notDone(stopped, "refused")
+			: await sendKeys(params.window, { keys: params.key }, signal);
+		noteAction(result.status, label);
+		return toToolResult(`press_key ${params.key} in "${params.window}"`, label, result);
 	},
 };

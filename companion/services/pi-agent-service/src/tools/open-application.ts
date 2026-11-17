@@ -32,8 +32,19 @@ type OpenApplicationParams = Static<typeof OpenApplicationParams>;
 // Reason: a first look at a freshly opened app only needs enough of the tree
 // to start acting; the model can read the full window if it needs more.
 const TREE_CHARS = 15_000;
-const WINDOW_WAIT_MS = 7_000;
+const WINDOW_WAIT_MS = 8_000;
 const POLL_MS = 400;
+
+// Reason: a window exists before its content does. Measured on Calculator:
+// 0.4s after launch the window is there with an EMPTY tree; the buttons arrive
+// at 0.8s. "Opened" with nothing in it sent the model looking for elements
+// that weren't listed. So: wait until the tree has stopped growing.
+function countNodes(node: { children?: unknown[] }): number {
+	let n = 1;
+	for (const c of (node.children ?? []) as Array<{ children?: unknown[] }>) n += countNodes(c);
+	return n;
+}
+const MIN_NODES = 6;
 
 let desktop: InstanceType<typeof Desktop> | null = null;
 function getDesktop(): InstanceType<typeof Desktop> {
@@ -88,10 +99,13 @@ export const openApplication: AgentTool<typeof OpenApplicationParams, ActionDeta
 
 		const existing = await snapshot(params.name, signal);
 		if (existing.ok) {
+			const woken = existing.snapshot.restored
+				? " It had been minimised, so it was brought back on screen — without taking focus."
+				: " It was left where it is — you can act on it in the background.";
 			return result(
 				params.name,
 				"ok",
-				`"${params.name}" is already open ("${existing.snapshot.windowName}"). It was left where it is — you can act on it in the background.`,
+				`"${params.name}" is already open ("${existing.snapshot.windowName}").${woken}`,
 				describe(existing.snapshot),
 				existing.snapshot.windowName,
 				false,
@@ -121,11 +135,16 @@ export const openApplication: AgentTool<typeof OpenApplicationParams, ActionDeta
 		// Reason: "opened" is only true once the window exists and can be read.
 		const deadline = Date.now() + WINDOW_WAIT_MS;
 		let lastError = "";
+		let lastSize = -1;
 		while (Date.now() < deadline) {
 			if (signal?.aborted) throw new Error("Operation aborted");
 			await new Promise((r) => setTimeout(r, POLL_MS));
 			const opened = await snapshot(params.name, signal);
 			if (opened.ok) {
+				const size = countNodes(opened.snapshot.tree);
+				const settled = size >= MIN_NODES && size === lastSize;
+				lastSize = size;
+				if (!settled) continue;
 				return result(
 					params.name,
 					"ok",

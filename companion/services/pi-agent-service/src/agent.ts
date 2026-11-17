@@ -16,6 +16,7 @@ import { typeText } from "./tools/type-text.js";
 import { pressKey } from "./tools/press-key.js";
 import { openApplication } from "./tools/open-application.js";
 import { SYSTEM_PROMPT } from "./system-prompt.js";
+import { resetTurnGuard } from "./tools/turn-guard.js";
 
 // Reason: gpt-5.4-mini — a newer-generation "mini" that's much stronger than
 // gpt-4o-mini at pulling a specific element out of a large, noisy UIA tree
@@ -23,7 +24,7 @@ import { SYSTEM_PROMPT } from "./system-prompt.js";
 // testing: $0.75/M input, $4.50/M output, $0.075/M cached, 1.1M context.
 // Custom Model object because pi-ai's getModel() doesn't expose it with our
 // preferred settings; the openai-completions provider auto-handles OpenAI.
-const chatModel: Model<"openai-completions"> = {
+export const chatModel: Model<"openai-completions"> = {
 	id: "gpt-5.4-mini",
 	name: "GPT-5.4 Mini",
 	api: "openai-completions",
@@ -117,7 +118,20 @@ export function createAgent(): Agent {
 		transformContext: async (messages) => pruneHistory(messages),
 	});
 
+	// Reason: see tools/turn-guard.ts — a refused action stops the rest of the
+	// batch it was sent in, and a new turn starts with a clean slate.
+	agent.subscribe((event) => {
+		if (event.type === "turn_start") resetTurnGuard();
+	});
+
 	return agent;
+}
+
+/** The key for one-off model calls outside the agent loop (the result check). */
+export function requireApiKey(): string {
+	const apiKey = process.env.OPENAI_API_KEY;
+	if (!apiKey) throw new Error("OPENAI_API_KEY environment variable is required.");
+	return apiKey;
 }
 
 let agentInstance: Agent | null = null;

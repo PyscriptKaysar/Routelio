@@ -2,15 +2,16 @@
  * Turn the engine's verdict on an action into what the model reads, and into
  * the details the UI's action feed shows.
  *
- * Reason: the old tools answered "Clicked X via invoke" no matter what
- * happened. The model can only be as honest as the text it's handed, so the
- * status goes first, in capitals, before anything else — a refusal can't be
- * skimmed past as a success. Pure functions, unit-tested in
+ * Reason: the model can only be as honest as the text it's handed, so the
+ * verdict goes first, in capitals, before anything else — a refusal can't be
+ * skimmed past as a success. For a sequence, every step is listed with what
+ * it did ("Two → Display is 12"), so a wrong key is visible in the result
+ * instead of being buried under an "OK". Pure functions, unit-tested in
  * `tests/test-action-format.ts`.
  */
 
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
-import type { ActResult, ActStatus } from "./engine-client.js";
+import type { ActResult, ActStatus, SequenceResult } from "./engine-client.js";
 
 const STATUS_LABEL: Record<ActStatus, string> = {
 	ok: "OK",
@@ -21,10 +22,19 @@ const STATUS_LABEL: Record<ActStatus, string> = {
 	failed: "FAILED",
 };
 
-/** What the UI feed needs to draw one step. Kept small — no tree text. */
+/** One step of a sequence, as the feed shows it. */
+export interface StepDetail {
+	/** The element as the model named it. */
+	name: string;
+	status: ActStatus;
+	/** What it did, e.g. "Display is 12". */
+	effect: string | null;
+}
+
+/** What the UI feed needs to draw one action. Kept small — no tree text. */
 export interface ActionDetails {
 	kind: "action";
-	/** Short human label: `Click "Save"`, `Type into "File name"`. */
+	/** Short human label: `Click One · Two · Eight`, `Type into "File name"`. */
 	label: string;
 	status: ActStatus;
 	summary: string;
@@ -34,10 +44,16 @@ export interface ActionDetails {
 	window: string | null;
 	changes: string[];
 	tookMs: number;
+	/** Present for sequences: each step that ran. */
+	steps?: StepDetail[];
+	/** Names that were asked for but never attempted (it stopped before them). */
+	notAttempted?: string[];
 }
 
-/** Flatten the diff into `+ / - / ~` lines. */
-export function changeLines(result: ActResult): string[] {
+type Changes = ActResult["changes"];
+
+/** Flatten a diff into `+ / - / ~` lines. */
+export function changeLines(result: { changes: Changes }): string[] {
 	const { added, removed, changed, omitted } = result.changes;
 	const lines = [
 		...changed.map((l) => `~ ${l}`),
@@ -57,11 +73,14 @@ export function targetName(target: string | null): string {
 	return name || role;
 }
 
-/** The text handed to the model. */
-export function formatActResult(what: string, result: ActResult): string {
-	const where = result.foreground
+function where(foreground: boolean): string {
+	return foreground
 		? "used the real keyboard/mouse; the window was brought forward"
 		: "in the background; the user's mouse and focus were not touched";
+}
+
+/** The text handed to the model for a single action. */
+export function formatActResult(what: string, result: ActResult): string {
 	const delivered = result.status !== "refused" && result.status !== "failed";
 
 	const lines: string[] = [`${what} → ${STATUS_LABEL[result.status]}`, result.summary];
@@ -69,7 +88,7 @@ export function formatActResult(what: string, result: ActResult): string {
 		lines.push(`Target: ${result.target}${result.window ? ` in "${result.window}"` : ""}`);
 	}
 	if (delivered && result.method) {
-		lines.push(`How: ${result.method}, ${where}`);
+		lines.push(`How: ${result.method}, ${where(result.foreground)}`);
 	}
 
 	const changes = changeLines(result);
@@ -82,7 +101,7 @@ export function formatActResult(what: string, result: ActResult): string {
 	return lines.join("\n");
 }
 
-/** Build the full tool result: text for the model, details for the UI. */
+/** Build the tool result for a single action: text for the model, details for the UI. */
 export function toToolResult(what: string, label: string, result: ActResult): AgentToolResult<ActionDetails> {
 	return {
 		content: [{ type: "text" as const, text: formatActResult(what, result) }],
@@ -97,6 +116,77 @@ export function toToolResult(what: string, label: string, result: ActResult): Ag
 			window: result.window,
 			changes: changeLines(result),
 			tookMs: result.tookMs,
+		},
+	};
+}
+
+/**
+ * The text handed to the model for a sequence.
+ *
+ * Reason: each step shows the element that was ACTUALLY acted on and what it
+ * did. With that list in front of it the model can see "Nine" where it meant
+ * "Two" — the old per-call results said only "OK".
+ */
+export function formatSequence(what: string, asked: string[], result: SequenceResult): string {
+	const lines: string[] = [`${what} → ${STATUS_LABEL[result.status]}`, result.summary];
+	if (result.window) lines.push(`Window: ${result.window}`);
+
+	if (result.steps.length > 0) {
+		lines.push("Steps carried out, in order (element → what it did):");
+		result.steps.forEach((s, i) => {
+			const who = targetName(s.target) || s.requested;
+			const did =
+				s.status === "refused" || s.status === "failed"
+					? `NOT DONE — ${s.summary}`
+					: (s.effect ?? "(no visible change)");
+			lines.push(`  ${i + 1}. ${who} → ${did}`);
+		});
+	}
+	const skipped = asked.slice(result.steps.length);
+	if (skipped.length > 0) {
+		lines.push(`NOT attempted (it stopped before these): ${skipped.join(", ")}`);
+	}
+	if (result.steps.length > 0) {
+		lines.push(`How: ${where(result.foreground)}`);
+	}
+
+	const changes = changeLines(result);
+	if (changes.length > 0) {
+		lines.push("The window now, compared with before the sequence (+ appeared, - gone, ~ changed):");
+		for (const c of changes) lines.push(`  ${c}`);
+	} else if (result.steps.length > 0) {
+		lines.push("The window now: exactly as it was before the sequence.");
+	}
+	return lines.join("\n");
+}
+
+/** Build the tool result for a sequence. */
+export function sequenceToolResult(
+	what: string,
+	label: string,
+	asked: string[],
+	result: SequenceResult,
+): AgentToolResult<ActionDetails> {
+	const skipped = asked.slice(result.steps.length);
+	return {
+		content: [{ type: "text" as const, text: formatSequence(what, asked, result) }],
+		details: {
+			kind: "action",
+			label,
+			status: result.status,
+			summary: result.summary,
+			method: result.steps.find((s) => s.method)?.method ?? null,
+			foreground: result.foreground,
+			target: result.steps.length === 1 ? result.steps[0].target : null,
+			window: result.window,
+			changes: changeLines(result),
+			tookMs: result.tookMs,
+			steps: result.steps.map((s) => ({
+				name: targetName(s.target) || s.requested,
+				status: s.status,
+				effect: s.effect,
+			})),
+			...(skipped.length > 0 ? { notAttempted: skipped } : {}),
 		},
 	};
 }

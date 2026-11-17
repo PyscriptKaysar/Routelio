@@ -24,6 +24,8 @@ export interface Snapshot {
 	tree: RawUiaNode;
 	capturedAt: string;
 	tookMs: number;
+	/** The window was minimised and was brought back (without focus) to be read. */
+	restored?: boolean;
 }
 
 /**
@@ -66,6 +68,41 @@ export type ActionKind =
 	| "select"
 	| "toggle"
 	| "set_text";
+
+/** One step of a sequence. `target` is an element NAME, or a ref written "#e12". */
+export interface SequenceStep {
+	target: string;
+	action?: ActionKind;
+	role?: string;
+	text?: string;
+	replace?: boolean;
+}
+
+export interface StepOutcome {
+	/** What was asked for, verbatim. */
+	requested: string;
+	/** The element actually acted on, e.g. `[Button] Two #e275`. */
+	target: string | null;
+	status: ActStatus;
+	summary: string;
+	method: string | null;
+	foreground: boolean;
+	/** The first thing this step changed, e.g. "Display is 12". */
+	effect: string | null;
+}
+
+/** The engine's verdict on a whole sequence. See `hands/sequence.rs`. */
+export interface SequenceResult {
+	status: ActStatus;
+	summary: string;
+	window: string | null;
+	foreground: boolean;
+	/** Steps that ran — shorter than `requested` when it stopped early. */
+	steps: StepOutcome[];
+	requested: number;
+	changes: ActChanges;
+	tookMs: number;
+}
 
 export type SnapshotOutcome =
 	| { ok: true; snapshot: Snapshot }
@@ -164,6 +201,36 @@ export function act(
 	signal?: AbortSignal,
 ): Promise<ActResult> {
 	return actRequest("/act", { ref, action, ...opts }, signal);
+}
+
+/**
+ * Run several actions on one window, in order, in one request. Elements are
+ * named; the engine resolves each name against the window as it is at that
+ * moment and stops at the first step that is refused or fails.
+ */
+export async function doSequence(window: string, steps: SequenceStep[], signal?: AbortSignal): Promise<SequenceResult> {
+	const failed = (summary: string): SequenceResult => ({
+		status: "failed",
+		summary,
+		window: null,
+		foreground: false,
+		steps: [],
+		requested: steps.length,
+		changes: { added: [], removed: [], changed: [], omitted: 0 },
+		tookMs: 0,
+	});
+	try {
+		// Reason: ~0.7s per step, and a sequence can be 30 keys long.
+		const res = await post("/do", { window, steps }, ACT_TIMEOUT_MS + steps.length * 2_500, signal);
+		if (!res.ok) {
+			const text = await res.text().catch(() => "");
+			return failed(`The engine rejected the request (${res.status}): ${text.slice(0, 200)}`);
+		}
+		return (await res.json()) as SequenceResult;
+	} catch (err) {
+		if (signal?.aborted) throw err;
+		return failed(ENGINE_DOWN);
+	}
 }
 
 /** A key combo or raw text to a window's focused control (foreground tier). */

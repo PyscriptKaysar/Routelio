@@ -263,18 +263,8 @@ pub fn click_plan(role: &str) -> &'static [Step] {
 
 pub const OPEN_PLAN: &[Step] = &[Step::Invoke, Step::DefaultAction, Step::Expand];
 
-/// How long to wait for the user to stop typing before borrowing the foreground.
-const QUIET_MS: u64 = 700;
-const MAX_WAIT_MS: u64 = 6000;
-
-const USER_BUSY: &str = "This step needs the real keyboard/mouse, and the user is actively using them. \
-Routelio did not interrupt. Tell the user this step needs a moment of their keyboard and mouse, or try again shortly.";
-
 /// Borrow the foreground for `hwnd`, reusing a loan that is already out.
 pub fn borrow_foreground(hwnd: isize, loan: &mut Option<FocusLoan>) -> Result<(), Stop> {
-    if !input::wait_for_user_pause(QUIET_MS, MAX_WAIT_MS) {
-        return Err(Stop::Refused(USER_BUSY.to_string()));
-    }
     match FocusLoan::take(hwnd) {
         Ok(Some(new_loan)) => {
             // Reason: keep the *original* loan — it remembers the window the

@@ -12,7 +12,8 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { serve } from "@hono/node-server";
-import { getAgent, resetAgent, stopAgent } from "./agent.js";
+import { chatModel, getAgent, requireApiKey, resetAgent, stopAgent } from "./agent.js";
+import { runTask } from "./run-task.js";
 import { buildLiveScreenSummary } from "./tools/screen-context-summary.js";
 import { getEmbeddingWorkerStatus } from "./embedding-worker.js";
 import { getTimelineStatus } from "./timeline/worker.js";
@@ -122,7 +123,18 @@ app.post("/chat", async (c) => {
 		});
 
 		try {
-			await agent.prompt(augmentedMessage);
+			// Reason: runTask = let the agent work, then check the result against
+			// what was asked and give it one chance to fix a mismatch. The check
+			// is streamed as its own event so the feed can show it.
+			await runTask(agent, chatModel, requireApiKey(), userMessage, augmentedMessage, (check) => {
+				stream.writeSSE({
+					event: "agent_event",
+					data: JSON.stringify({
+						conversationId,
+						event: { type: "result_check", phase: check.phase, ...(check.check ?? {}) },
+					}),
+				});
+			});
 
 			// Get the assistant's final response
 			const messages = agent.state.messages;
