@@ -213,6 +213,21 @@ describe('result check', () => {
       { type: 'result_check', phase: 'final', verdict: 'achieved', evidence: 'Display is 5,888' }
     ]);
     expect(items.map((i) => (i.kind === 'check' ? i.state : i.kind))).toEqual(['step', 'retrying', 'step', 'verified']);
+    expect(checks(items)[1].retried).toBe(true);
+    // Ending the turn must not rewrite the history row (seen in the app: it
+    // turned into "Couldn't confirm").
+    expect(checks(settle(items, false)).map((c) => c.state)).toEqual(['retrying', 'verified']);
+  });
+
+  it('a mismatch after a retry with no redo is marked as retried', () => {
+    const items = run([
+      { type: 'result_check', phase: 'checking' },
+      { type: 'result_check', phase: 'retrying', verdict: 'not_achieved', problem: 'x' },
+      { type: 'assistant_text', text: 'Memory recall is disabled.', final: true },
+      { type: 'result_check', phase: 'final', verdict: 'not_achieved', problem: 'x' }
+    ]);
+    expect(checks(items).map((c) => [c.state, c.retried])).toEqual([['retrying', false], ['mismatch', true]]);
+    expect(checks(settle(items, false))[0].state).toBe('retrying');
   });
 
   it('a check still running when the turn ends is not left spinning', () => {

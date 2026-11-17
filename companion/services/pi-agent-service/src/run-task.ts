@@ -13,7 +13,7 @@
 
 import type { Agent, AgentEvent } from "@mariozechner/pi-agent-core";
 import type { Api, Model } from "@mariozechner/pi-ai";
-import { checkResult, wasDelivered, type ActionRecord, type ResultCheck } from "./result-check.js";
+import { checkResult, wasBlocked, wasDelivered, type ActionRecord, type ResultCheck } from "./result-check.js";
 
 /** How many times a failed check may send the agent back to fix things. */
 const MAX_REPAIRS = 1;
@@ -126,15 +126,24 @@ export async function runTask(
 		let repairs = 0;
 
 		// Reason: only a definite mismatch sends the agent back. "Unclear" does
-		// not — redoing work on a hunch can double-submit a form.
-		while (check.verdict === "not_achieved" && repairs < MAX_REPAIRS) {
+		// not — redoing work on a hunch can double-submit a form. Nor does a
+		// mismatch caused by a step the engine REFUSED (a disabled button):
+		// the agent was told so mid-task, it can't be clicked on a second try,
+		// and in testing a repair there only produced the same explanation
+		// two more times.
+		const blocked = actions.some(wasBlocked);
+		let explained = blocked;
+		while (check.verdict === "not_achieved" && !blocked && repairs < MAX_REPAIRS) {
 			repairs++;
 			onCheck?.({ type: "result_check", phase: "retrying", check });
 			const before = actions.length;
 			await promptOrThrow(agent, repairPrompt(check));
 			const redone = actions.slice(before);
-			// The agent explained instead of acting: the mismatch stands.
-			if (!redone.some(wasDelivered)) break;
+			// The agent explained instead of acting: its explanation stands.
+			if (!redone.some(wasDelivered)) {
+				explained = true;
+				break;
+			}
 			onCheck?.({ type: "result_check", phase: "checking" });
 			// Reason: the whole record, not just the redo — a repair may fix
 			// only the part that was wrong (re-press Submit) and keep the rest.
@@ -146,10 +155,11 @@ export async function runTask(
 		// agent says about it.
 		onCheck?.({ type: "result_check", phase: "final", check });
 
-		// Reason: if it is still wrong, the conversation must not end on the
-		// agent's last (possibly cheerful) message. It is told to stop acting
-		// and say so.
-		if (check.verdict === "not_achieved") {
+		// Reason: if it is still wrong after acting again, the conversation
+		// must not end on the agent's last (possibly cheerful) message: it is
+		// told to stop and say so. Skipped when its last word was already an
+		// explanation of why it couldn't — the red verdict row stands with it.
+		if (check.verdict === "not_achieved" && !explained) {
 			await promptOrThrow(agent, ownUpPrompt(check));
 		}
 		return { check, actions, repairs };

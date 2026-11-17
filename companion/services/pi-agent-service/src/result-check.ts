@@ -48,6 +48,12 @@ export function wasDelivered(action: ActionRecord): boolean {
 	return DELIVERED.has(action.status) || (action.steps ?? []).some((s) => DELIVERED.has(s.status));
 }
 
+/** Did the engine refuse or fail any part of this action? */
+export function wasBlocked(action: ActionRecord): boolean {
+	const bad = (status: ActStatus) => status === "refused" || status === "failed";
+	return bad(action.status) || (action.steps ?? []).some((s) => bad(s.status));
+}
+
 const VERDICT_WORD: Record<ActStatus, string> = {
 	ok: "done",
 	unconfirmed: "done, but not with the expected effect",

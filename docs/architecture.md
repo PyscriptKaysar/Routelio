@@ -73,7 +73,8 @@ Port overridable with `ROUTELIO_ENGINE_PORT`.
 | Route | What it does |
 |---|---|
 | `POST /snapshot` | Live tree of a named window. Every node has a ref, plus `disabled` / `checked` / `selected` / `expanded` state |
-| `POST /act` | Act on a ref: `click`, `open`, `right_click`, `select`, `toggle`, `expand`, `collapse`, `set_text`. Returns a verdict and what changed |
+| `POST /do` | **What the agent uses.** A sequence of actions on one window, each naming its element (`"Two"`, `"Customer name"`) or a ref (`"#e12"`). Runs in order, stops at the first step it can't do, returns each step's verdict and effect |
+| `POST /act` | Act on one ref: `click`, `open`, `right_click`, `select`, `toggle`, `expand`, `collapse`, `set_text`. Returns a verdict and what changed |
 | `POST /keys` | A key combo or text to a window — the only route that needs the foreground |
 | `POST /release` | Hand back a foreground still on loan |
 | `GET /windows` | Every open window right now (the stored list is capped at 12) |
@@ -81,9 +82,11 @@ Port overridable with `ROUTELIO_ENGINE_PORT`.
 
 | File | Job |
 |---|---|
-| `snapshot.rs` | Walk a window, stamp refs, keep the elements |
+| `snapshot.rs` | Walk a window, stamp refs, keep the elements. Restores a minimised window (without focus) first |
+| `resolve.rs` | Turn an element NAME into the one element it means — and refuse to guess between two |
+| `sequence.rs` | Run a list of actions in order, stop at the first that isn't done |
 | `identity.rs` | Keep a ref on the same control when its runtime id changes between walks |
-| `window.rs` | Resolve a spoken window name — and refuse to guess between two |
+| `window.rs` | Resolve a spoken window name — and refuse to guess between two. Skips cloaked "ghost" windows of suspended Store apps |
 | `strategy.rs` | How an action is delivered: UIA pattern first, real input last |
 | `act.rs` | Act, re-read the window, decide the verdict |
 | `diff.rs` | What changed between two looks |
@@ -98,10 +101,12 @@ the default, every pattern call drags the target window to the front.
 **Every action ends in one verdict:** `ok` (effect observed), `unconfirmed`
 (changed, but not as expected), `sent` (keys delivered, nothing to confirm),
 `no_change` (delivered, window identical), `refused` (disabled / read-only /
-stale / ambiguous / user busy — not attempted), `failed`.
+not found / ambiguous — not attempted), `failed`. These are verdicts on a
+STEP: it landed. Whether the TASK came out right is judged separately, by the
+agent service's result check.
 
-**Keystrokes borrow the foreground:** the engine waits for the user to pause,
-brings the window forward, sends the keys, and restores focus and cursor.
+**Keystrokes borrow the foreground:** the engine brings the window forward,
+sends the keys, and restores focus and cursor straight away.
 
 ### 2. Pi Agent service — `companion/services/pi-agent-service/` (Node + TS)
 
@@ -111,7 +116,9 @@ The brain. A Hono HTTP server on **3040** with SSE streaming, running
 | File | Job |
 |---|---|
 | `server.ts` | HTTP + SSE |
-| `agent.ts` | The agent loop, model config, tool registration, history pruning |
+| `agent.ts` | The agent loop, model config (Responses API, low reasoning), tool registration, history pruning |
+| `run-task.ts` | One request end to end: agent → **result check** → one repair → own up if still wrong. Used by `/chat` and by the e2e tests |
+| `result-check.ts` | After acting: a separate model call compares the outcome the user asked for with a fresh read of the window and the engine's record of what was entered |
 | `system-prompt.ts` | The contract between the model and the tools |
 | `ui-events.ts` | Trims agent events to what the Chat view needs (no 40 KB trees per frame) |
 | `embedding-worker.ts` | Background embedder — polls every 10s |
@@ -128,12 +135,22 @@ The brain. A Hono HTTP server on **3040** with SSE streaming, running
 | `what_happened` | The recorded timeline — what the user was doing, when |
 | `search_memory` | Keyword search over past screen activity |
 | `open_application` | Launch an app (via Terminator), or find it if already open; returns its live tree |
-| `click_element` | Click / open / select / toggle **a ref**. Background |
-| `type_text` | Set a field's text by ref (background, read back to confirm); or keystrokes to a window |
+| `click_element` | Click / open / select / toggle elements **by name, as one ordered sequence**. Background |
+| `type_text` | Set a named field's text (background, read back to confirm); or keystrokes to a window |
 | `press_key` | Key combos — `Enter`, `Ctrl+S`. Foreground tier |
 
-Action tools return the engine's verdict first, then what changed. The model
-never writes a selector. `@mediar-ai/terminator` is used only to launch apps.
+Action tools return the engine's verdict first, then each step as "element →
+what it did", then what changed. The model names elements as the tree shows
+them; refs are a fallback for ambiguous or unnamed ones. A refused action
+stops the rest of the batch it was sent in (`tools/turn-guard.ts`).
+`@mediar-ai/terminator` is used only to launch apps.
+
+**The result check** (`run-task.ts`, `result-check.ts`): when a request
+changed something, one more look is taken and a separate model call (low
+reasoning, never shown the agent's own account) decides whether the outcome
+is what was asked for. A mismatch sends the agent back once; if it is still
+wrong, the agent is told to stop and say so. The verdict is streamed to the
+Chat view, which shows "Verified" only for this check — never for a step.
 
 **Pre-attached screen summary:** a small `[Screen context] Focused: X · Open: …`
 block is stapled onto every user message, so the model knows what's open without

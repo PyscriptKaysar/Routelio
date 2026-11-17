@@ -88,6 +88,8 @@ export interface CheckItem {
   evidence: string;
   /** What is wrong, when it doesn't match. */
   problem: string;
+  /** This verdict came after the agent was sent back to fix a mismatch. */
+  retried: boolean;
 }
 
 export interface TextItem {
@@ -254,17 +256,18 @@ export function applyEvent(items: Item[], event: UiEvent): Item[] {
       return items.map((it) => (it.kind === 'step' && it.id === event.id ? finishStep(it, event) : it));
 
     case 'result_check': {
+      const lastCheck = [...items].reverse().find((i): i is CheckItem => i.kind === 'check');
       const item: CheckItem = {
         kind: 'check',
         id: `c${items.length}`,
         state: checkStateOf(event),
         evidence: event.evidence ?? '',
-        problem: event.problem ?? ''
+        problem: event.problem ?? '',
+        retried: !!lastCheck && (lastCheck.state === 'retrying' || (lastCheck.retried && lastCheck.state === 'checking'))
       };
       // Reason: one row per check that updates in place, so "Checking…" turns
       // into the verdict — unless a retry happened in between, in which case
       // the first verdict stays in the transcript above the redone work.
-      const lastCheck = [...items].reverse().find((i): i is CheckItem => i.kind === 'check');
       const live = lastCheck && (lastCheck.state === 'checking' || (lastCheck.state === 'retrying' && item.state === 'checking'));
       if (live && items[items.length - 1] === lastCheck) {
         return [...items.slice(0, -1), { ...item, id: lastCheck.id }];
@@ -282,12 +285,19 @@ export function applyEvent(items: Item[], event: UiEvent): Item[] {
  * `stopped` marks interrupted steps as not done rather than leaving them
  * looking like they are still in progress.
  */
+function lastCheckOf(items: Item[]): CheckItem | undefined {
+  return [...items].reverse().find((i): i is CheckItem => i.kind === 'check');
+}
+
 export function settle(items: Item[], stopped: boolean): Item[] {
   return items.map((it) => {
     if (it.kind === 'step' && it.tone === 'running') {
       return { ...it, tone: stopped ? 'blocked' : 'caution', verdict: stopped ? 'stopped' : 'no result' } as Step;
     }
-    if (it.kind === 'check' && (it.state === 'checking' || it.state === 'retrying')) {
+    // Reason: only a check that is genuinely still running is closed out. A
+    // "retrying" row followed by a later verdict is history — it says the
+    // first check failed — and must keep saying so.
+    if (it.kind === 'check' && (it.state === 'checking' || it.state === 'retrying') && it === lastCheckOf(items)) {
       return { ...it, state: 'unclear' } as CheckItem;
     }
     if (it.kind === 'assistant' && it.streaming) return { ...it, streaming: false };

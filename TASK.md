@@ -17,12 +17,18 @@ checkpoint with you. Read [`docs/fable-run.md`](docs/fable-run.md) first: the
 critique, what was built, how it was verified, and what's risky.
 
 In one line: **the agent now acts in the background and tells the truth about
-it, and Chat is real.** Clicks and typing go through the engine by ref, don't
-move your mouse or take focus, and every step ends in a verdict you can see.
+it, and Chat is real.** Clicks and typing go through the engine, don't move
+your mouse or take focus, and every step ends in a verdict you can see.
 
-To judge it: `npm run tauri dev`, wait for "Ready", put another window in
-front, and ask it to do something in Calculator. Section 7 of the run doc has
-five things to try.
+**Feedback 1 (17 Nov) is addressed** — section 10 of the run doc: the root
+cause of each Calculator failure, what changed, and the pass rate over
+repeated runs. Elements are now named instead of addressed by ref, a key
+sequence is one call, and the result is checked against what you asked for
+before the feed says "Verified".
+
+To judge it: close the app, `cargo build` in `routelio-engine` (the engine
+changed), then `npm run tauri dev`, wait for "Ready", and ask it to work
+something out in Calculator — including the sums that failed for you.
 
 ## After that — my recommendation, in order
 
@@ -84,6 +90,7 @@ which looked correct every time.
 
 | What | When | Plan |
 |---|---|---|
+| **Feedback 1 — Calculator reliability**: elements by name, sequences in one call, result check, minimised-app fix | Nov 17, 2026 | [`docs/fable-run.md`](docs/fable-run.md) §10 |
 | **Hands in the engine + real Chat** — ref-based, background, verified actions; live action feed; 16 KB memory cap. Unreviewed | Nov 15–16, 2026 | [`docs/fable-run.md`](docs/fable-run.md) (supersedes plans [03](plans/03-live-chat.md) and [04](plans/04-honest-actions.md)) |
 | **Memory timeline** — activity recording + `what_happened` + keyword search over real page content. Replaced an embedding pipeline that was 1000× over budget | Sept 20–22, 2026 | [`plans/05-memory-timeline.md`](plans/05-memory-timeline.md) |
 | **Clock fix** — the engine stores UTC and that raw string was shown to the model, which reads it as the current time. Now localised. Storage unchanged | Sept 19, 2026 | — (small fix, `screen.ts` + `tests/test-local-time.ts`) |

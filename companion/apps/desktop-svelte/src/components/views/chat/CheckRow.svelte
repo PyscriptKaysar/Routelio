@@ -16,17 +16,17 @@
         cls: isDarkMode ? 'border-white/10 bg-white/[0.03] text-neutral-400' : 'border-neutral-200 bg-white text-neutral-500'
       },
       retrying: {
-        title: "Didn't match what you asked — fixing it",
+        title: "Didn't match what you asked — sent back to fix it",
         detail: check.problem,
         cls: 'border-amber-500/30 bg-amber-500/10 text-amber-300'
       },
       verified: {
-        title: 'Verified — the result matches what you asked',
+        title: check.retried ? 'Verified — fixed, and now matches what you asked' : 'Verified — the result matches what you asked',
         detail: check.evidence,
         cls: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
       },
       mismatch: {
-        title: "Doesn't match what you asked",
+        title: check.retried ? "Still doesn't match what you asked" : "Doesn't match what you asked",
         detail: check.problem || check.evidence,
         cls: 'border-rose-500/40 bg-rose-500/10 text-rose-300'
       },

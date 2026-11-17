@@ -299,3 +299,157 @@ cd companion/services/pi-agent-service && npx tsx tests/e2e-agent-actions.ts   #
    in every snapshot; drawing "I'm about to click here" is a small step and
    the best demo this product could have.
 7. Delete or honestly label the mock views.
+
+---
+
+## 10. Feedback 1 — Calculator reliability (17 Nov)
+
+The founder tested the run through the app. The background mechanism and the
+shutdown worked; the basic Calculator task did not. Screenshots:
+[`fable-run/feedback-1/`](fable-run/feedback-1/). *(Picked up mid-way by a
+different model after Fable became unavailable; everything below was traced
+or measured, not assumed.)*
+
+**First, reproduce it.** The earlier tests gave the model one-step tasks.
+`tests/e2e-calculator.ts` now has the real model do multi-step sums the way
+the founder asked them, judged by Calculator's own display, several runs
+each. Baseline on the code as shipped: **1 correct run out of 12** on
+"work out 128 × 46" — worse than the founder saw.
+
+### Root causes
+
+**1. It clicked the wrong buttons.** Traced call by call: the model was
+shown `[Button] One #e274 … [Button] Nine #e282` and sent `e282` for "2",
+`e281` for "8". Every target the engine reported matched the ref it was
+sent — the engine clicked exactly what it was told. The model cannot copy
+ten near-identical opaque numbers reliably; it never once got a button's
+*name* wrong. On top of that it sent all seven clicks as one batch, written
+before it saw any result, so nothing could catch the first slip.
+
+**2. Wrong answers reported as correct, every step green.** Two causes. The
+step check proves a click *took effect* — pressing 3 instead of 4 changes the
+display, so it is "verified". And nothing compared the outcome with the
+request; the final sentence was the model's own claim. The feed said
+"verified" about steps, which reads as "the task is right".
+
+**3. Stuck on old refs.** The Calculator was minimised. A minimised Store app
+is suspended and leaves a second, *cloaked* top-level window with the same
+title; `IsWindowVisible` says yes to it. It was matched by name, and walking
+it climbed to the desktop root — 784 elements, taskbar included, returned as
+"Calculator". With no buttons in that tree the model reused refs from the
+previous turn, the real window (still minimised, no tree) no longer had
+them, and every click in the blind batch was refused. Reproduced by
+minimising Calculator and snapshotting it.
+
+**4. Long input ran away.** Traced: 22 click calls in a single turn — one
+blind batch — including nine "Zero"s in a row (display 1,000,000,000) where
+2000 was meant, and "1488" for 128. No step could stop the rest, and nothing
+checked the number entered against the number asked for.
+
+**5. Keypress refused after the user stopped typing.** The engine log shows
+these weren't the "user is busy" refusal: they were *"Windows would not let
+Routelio bring that window to the front"* and *"ApplicationFrameHost
+(Calculator) matches more than one window"* — the same minimised ghost
+window as #3, plus the model handing back the "app (title)" string it was
+shown. The wait was removed anyway, as asked.
+
+**Found on the way:**
+- With reasoning off, the model keyed "128 × 46 + 99 − 105 × 2000" straight
+  through on every run, even when told exactly what was wrong — Calculator's
+  Standard mode has no operator precedence, so that gives 11,764,000, not
+  −204,013.
+- Reasoning plus tools is rejected on Chat Completions for this model; the
+  error was *swallowed*: pi-agent-core resolves normally and leaves the error
+  on the last message, so a broken API looked like a finished task with an
+  empty reply.
+- A sequence that closed its own window (answering a dialog by its title)
+  was reported as "no change".
+
+### What changed
+
+| Fix | For |
+|---|---|
+| Elements are addressed by **name**; the engine resolves each against the window as it is at that moment (`hands/resolve.rs`). Ties refused; a label and its field resolve to the field | 1, 3 |
+| A whole key sequence is **one call** (`POST /do`, `hands/sequence.rs`): in order, stops at the first step it can't do, reports each step as "element → what it did" | 1, 4 |
+| A refused action stops the rest of its batch on the agent side (`tools/turn-guard.ts`) | 3, 4 |
+| Cloaked windows skipped; the walker never returns an ancestor; a minimised window is restored **without focus** before it is read | 3, 5 |
+| `"app (title)"` resolves to that exact window | 5 |
+| Keypresses borrow the foreground straight away — no wait | 5 |
+| **Result check** (`result-check.ts`, `run-task.ts`): after acting, a separate model call (low reasoning, never shown the agent's account) works out the outcome the request calls for and compares it with a fresh read of the window and the engine's record of what was entered. A mismatch sends the agent back once; still wrong → it must stop and say so | 2, 4 |
+| The feed says **"Verified"** only for that check. Steps are "done" and neutral; each sequence expands to every key and what it did | 2 |
+| The agent reasons (low) before acting, via the Responses API | 4, precedence |
+| Model errors are thrown, so the app shows an error instead of a blank reply | found on the way |
+| System prompt: name elements, one sequence per call, digit by digit, clean state first, × and ÷ before + and −, report what the window shows | 1, 2, 4 |
+
+### How the checker was tested
+
+It decides what the app calls "verified", so it was tested on its own first:
+`tests/eval-result-check.ts` — 19 recorded cases (the founder's
+screenshots, traced failures, a sum keyed on top of a leftover one, correct
+shortcuts, a wrong mental step, a form), 3 runs each. First version: 46/48 —
+it failed correct answers whenever a part had been worked out separately,
+and once told the user a correct 5,987 was wrong. Rewritten to judge the
+*outcome* rather than literal keystrokes: **57/57, no wrong result passed,
+no right result failed.**
+
+### Results — pass rate across repeated runs
+
+All with the real model and real windows; every run judged by Calculator's
+own display (read from its accessibility tree), never by the agent's words.
+
+| Test | Before | After |
+|---|---|---|
+| "Open Calculator and work out 128 × 46" (founder's prompt) | **1/12** | **9/9** — cold launch, leftover sum on screen, minimised |
+| Full matrix, `tests/e2e-calculator.ts`: 10 tasks × 3 runs — single ops, long left-to-right sums, numbers up to 100000, and both founder prompts word for word ("128 × 46 + 99 - 105 × 2000", "um now try 128 x 46 + 2 * 99 / 2"), starting closed / minimised / with a half-finished sum | — | **30/30** |
+| Wrong result presented as fine | 6 of 12 | **0** |
+| Result checker on recorded cases, `tests/eval-result-check.ts`, 19 cases × 5 | — | **95/95** |
+| Real-window smoke test, `tests/smoke-hands.ts` (now with sequences and a minimised window) | 30/30 | **41/41** |
+| Form tasks, `tests/e2e-agent-actions.ts` (multi-step, disabled button, no-op button, modal dialog, read-only question) | 14/14 | **14/14** |
+| Through the app's Chat view, typed into the real UI | — | 128 × 46, both founder sums (the second after **minimising Calculator mid-conversation** — the old stuck-on-refs case), a disabled button: **all correct**, and the feed's verdict right each time |
+
+Average 21s per Calculator task (slowest 40s): reasoning and the check cost
+a few seconds, the single-call sequence saves more than that.
+
+Screenshots after the fix: [`fable-run/feedback-1-after/`](fable-run/feedback-1-after/) —
+each key with what it did, the founder's sums verified, and a disabled
+button ending in a red "Doesn't match what you asked" instead of a tick.
+
+![Each key and what it did](fable-run/feedback-1-after/1-128x46-each-key.png)
+![A disabled button: an honest red result row](fable-run/feedback-1-after/3-disabled-button-mismatch.png)
+
+### What still fails, or could
+
+- **Nothing failed in the final runs** — but 30 runs of one app is a
+  confidence level, not a proof. Calculator and a WinForms form are the only
+  apps exercised; browsers and Office are still untested.
+- **The checker is a model.** 95/95 on recorded cases, including the
+  founder's, but a new kind of task can fool it. It fails safe: anything it
+  can't parse or decide is amber "Couldn't confirm", never green.
+- **It reuses what is already on screen.** Asked for 7 + 8 with Calculator
+  already showing 15, it didn't re-key the sum. The checker catches a right
+  number that the actions couldn't have produced — but if the agent takes
+  *no* action at all, there is nothing to check and no result row appears.
+- **Keypresses no longer wait.** As asked — but a keypress step that runs
+  while the user is typing can interleave with their keystrokes. Clicks and
+  typing into named fields are unaffected (no keyboard).
+- **Slower and slightly dearer per task**: reasoning on every agent turn,
+  plus one checker call per task that changed something. Not costed in money
+  yet; set `ROUTELIO_AGENT_THINKING=off` to compare.
+- **Test noise from a real user.** One form run "failed" its background check
+  because the founder clicked into Google Meet mid-run; the engine log showed
+  Routelio used no mouse or keyboard at that moment. The background checks
+  assume an idle desktop.
+- **"Open Calculator" still says "background"** when the app was already
+  open — correct, but a freshly launched app does take the foreground (that
+  is Windows' behaviour; the feed says "took focus" then).
+
+### What I'd do next (updated)
+
+1. A cost/latency budget per task, measured — then decide whether the
+   checker should run on every task or only on ones that change data.
+2. A result row for read-only answers ("Calculator shows 15") — the same
+   check, so a stale or leftover value can't slip through unchecked.
+3. The same matrix on a browser form and one Office app before anything is
+   called reliable beyond Calculator.
+4. Then Shadow Mode, as before: a recorded workflow is now a named sequence
+   plus a result check, both of which exist.

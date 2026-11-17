@@ -6,7 +6,7 @@
  * Run: npx tsx tests/test-result-check.ts
  */
 
-import { checkerInput, describeActions, parseVerdict, wasDelivered, type ActionRecord } from "../src/result-check.js";
+import { checkerInput, describeActions, parseVerdict, wasBlocked, wasDelivered, type ActionRecord } from "../src/result-check.js";
 import { ownUpPrompt, repairPrompt } from "../src/run-task.js";
 import { formatSequence, sequenceToolResult } from "../src/tools/action-format.js";
 import { batchStopped, noteAction, resetTurnGuard } from "../src/tools/turn-guard.js";
@@ -79,6 +79,9 @@ const refused: ActionRecord = {
 	check("a sequence refused at step 2 still delivered step 1", wasDelivered(refused));
 	check("a sequence refused at step 1 delivered nothing", !wasDelivered({ ...refused, steps: [{ name: "Approve", status: "refused", effect: null }] }));
 	check("a failed single action delivered nothing", !wasDelivered({ ...sum, status: "failed", steps: undefined }));
+	check("a refused step marks the action blocked", wasBlocked(refused));
+	check("a clean sequence is not blocked", !wasBlocked(sum));
+	check("a no-change step is not blocked", !wasBlocked({ ...sum, steps: [{ name: "Nine", status: "no_change", effect: null }] }));
 }
 
 // ── The prompts sent back to the agent ───────────────────────────
