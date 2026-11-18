@@ -113,7 +113,13 @@ export async function runTask(
 	// Action tools record their own engine-derived results; their full text
 	// would also echo the agent's own values back as "sources".
 	noteRequest(prompt);
+	const consulted: string[] = [];
 	const unsubscribe = agent.subscribe((event: AgentEvent) => {
+		// Windows the agent looked at, so the check can look at them too.
+		if (event.type === "tool_execution_start" && event.toolName === "get_screen_context") {
+			const w = (event.args as { windowFilter?: unknown } | undefined)?.windowFilter;
+			if (typeof w === "string" && w.trim()) consulted.push(w);
+		}
 		if (event.type !== "tool_execution_end") return;
 		const result = event.result as { details?: Record<string, unknown>; content?: Array<{ type?: string; text?: string }> } | undefined;
 		const details = result?.details;
@@ -133,7 +139,7 @@ export async function runTask(
 		if (!actions.some(wasDelivered)) return { check: null, actions, repairs: 0 };
 
 		onCheck?.({ type: "result_check", phase: "checking" });
-		let check = await checkResult(model, apiKey, request, actions, signal);
+		let check = await checkResult(model, apiKey, request, actions, signal, consulted);
 		let repairs = 0;
 
 		// Reason: only a definite mismatch sends the agent back. "Unclear" does
@@ -159,7 +165,7 @@ export async function runTask(
 			// Reason: the whole record, not just the redo — a repair may fix
 			// only the part that was wrong (re-press Submit) and keep the rest.
 			// The checker counts only the last attempt when one restarts.
-			check = await checkResult(model, apiKey, request, actions, signal);
+			check = await checkResult(model, apiKey, request, actions, signal, consulted);
 		}
 
 		// The verdict goes to the feed first, so it sits above whatever the

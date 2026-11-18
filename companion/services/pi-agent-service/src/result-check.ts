@@ -141,15 +141,11 @@ Reply with one JSON object and nothing else:
 // Reason: enough of the window to see a display, a status line or a form's
 // fields; small enough that the check stays cheap.
 const WINDOW_CHARS = 4_000;
-const MAX_WINDOWS = 2;
+const MAX_WINDOWS = 3;
 
 /** Read the windows that were acted on, as they are right now. */
-async function windowsNow(actions: ActionRecord[], signal?: AbortSignal): Promise<string> {
-	const titles: string[] = [];
-	for (const a of [...actions].reverse()) {
-		if (a.window && wasDelivered(a) && !titles.includes(a.window)) titles.push(a.window);
-		if (titles.length >= MAX_WINDOWS) break;
-	}
+async function windowsNow(actions: ActionRecord[], consulted: string[], signal?: AbortSignal): Promise<string> {
+	const titles = windowsToRead(actions, consulted);
 	const parts: string[] = [];
 	for (const title of titles) {
 		const out = await snapshot(title, signal);
@@ -160,6 +156,27 @@ async function windowsNow(actions: ActionRecord[], signal?: AbortSignal): Promis
 		);
 	}
 	return parts.length > 0 ? parts.join("\n\n") : "(no window could be read)";
+}
+
+/**
+ * Which windows the checker reads: the ones acted on, most recent first, then
+ * the ones the agent READ during the task. Pure; exported for tests.
+ *
+ * Reason: "make the form match the invoice" can only be judged by looking at
+ * the invoice too. Reading only the windows that were acted on left the
+ * checker blind to the source, and it answered "couldn't confirm" on a
+ * correct fix every time.
+ */
+export function windowsToRead(actions: ActionRecord[], consulted: string[]): string[] {
+	const titles: string[] = [];
+	const add = (t: string | null | undefined) => {
+		if (!t) return;
+		const key = t.trim().toLowerCase();
+		if (key && !titles.some((x) => x.trim().toLowerCase() === key)) titles.push(t);
+	};
+	for (const a of [...actions].reverse()) if (wasDelivered(a)) add(a.window);
+	for (const t of [...consulted].reverse()) add(t);
+	return titles.slice(0, MAX_WINDOWS);
 }
 
 /** Build the checker's input. Exported for tests. */
@@ -217,9 +234,11 @@ export async function checkResult(
 	request: string,
 	actions: ActionRecord[],
 	signal?: AbortSignal,
+	/** Windows the agent read during the task (they may hold the source). */
+	consulted: string[] = [],
 ): Promise<ResultCheck> {
 	try {
-		const windows = await windowsNow(actions, signal);
+		const windows = await windowsNow(actions, consulted, signal);
 		return await judge(model, apiKey, request, actions, windows, signal);
 	} catch (err) {
 		if (signal?.aborted) throw err;

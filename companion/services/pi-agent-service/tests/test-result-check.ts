@@ -6,7 +6,7 @@
  * Run: npx tsx tests/test-result-check.ts
  */
 
-import { checkerInput, describeActions, parseVerdict, wasBlocked, wasDelivered, type ActionRecord } from "../src/result-check.js";
+import { checkerInput, describeActions, parseVerdict, wasBlocked, wasDelivered, windowsToRead, type ActionRecord } from "../src/result-check.js";
 import { ownUpPrompt, repairPrompt } from "../src/run-task.js";
 import { formatSequence, sequenceToolResult } from "../src/tools/action-format.js";
 import { batchStopped, noteAction, resetTurnGuard } from "../src/tools/turn-guard.js";
@@ -82,6 +82,18 @@ const refused: ActionRecord = {
 	check("a refused step marks the action blocked", wasBlocked(refused));
 	check("a clean sequence is not blocked", !wasBlocked(sum));
 	check("a no-change step is not blocked", !wasBlocked({ ...sum, steps: [{ name: "Nine", status: "no_change", effect: null }] }));
+}
+
+// ── Which windows the checker reads ──────────────────────────────
+{
+	const formAct: ActionRecord = { ...sum, window: "Routelio Test Form" };
+	check("acted-on windows first, then ones the agent read",
+		JSON.stringify(windowsToRead([formAct], ["Routelio Invoice Source"])) === JSON.stringify(["Routelio Test Form", "Routelio Invoice Source"]));
+	check("a window is not read twice (case-insensitive)",
+		windowsToRead([formAct], ["routelio test form", "Routelio Invoice Source"]).length === 2);
+	check("at most three windows", windowsToRead([formAct], ["A", "B", "C", "D"]).length === 3);
+	check("a window where nothing was delivered still counts only if read",
+		JSON.stringify(windowsToRead([{ ...refused, steps: [{ name: "Approve", status: "refused", effect: null }] }], [])) === "[]");
 }
 
 // ── The prompts sent back to the agent ───────────────────────────

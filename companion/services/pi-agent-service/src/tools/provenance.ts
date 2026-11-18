@@ -97,6 +97,26 @@ export function numbersFromKeyRuns(names: string[]): string[] {
 	return out;
 }
 
+/**
+ * Spelled-out numbers too long to trust. Measured: given buttons named "One",
+ * "Two"…, the agent spelled numbers key by key in 4 of 5 sequences despite
+ * being told to enter values, and the founder's failure was a miscounted run
+ * of zeros. Four keys is where the risk starts; shorter runs are allowed.
+ */
+export const MAX_SPELLED_DIGITS = 3;
+
+export function overlongKeyRuns(names: string[]): string[] {
+	return numbersFromKeyRuns(names).filter((n) => n.replace(".", "").length > MAX_SPELLED_DIGITS);
+}
+
+export function spelledOutMessage(numbers: string[]): string {
+	const example = numbers[0];
+	return (
+		`Not done: ${numbers.map((n) => `"${n}"`).join(", ")} ${numbers.length === 1 ? "was" : "were"} spelled out one key at a time. ` +
+		`Nothing was clicked. Enter numbers as values instead — e.g. { "enter": "${example}" } — so no key can be miscounted.`
+	);
+}
+
 /** The refusal shown to the agent. */
 export function unsourcedMessage(numbers: string[]): string {
 	const list = numbers.map((n) => `"${n}"`).join(", ");

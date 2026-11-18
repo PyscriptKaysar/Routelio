@@ -117,3 +117,13 @@ export function find(nodes: Found[], role: string, name: string): Found {
 export function statusLine(nodes: Found[]): string {
 	return nodes.find((n) => n.attrs.role === "Text" && n.attrs.name?.startsWith("Status:"))?.attrs.name ?? "";
 }
+
+/** Start any fixture script from this folder (e.g. "invoice-source.ps1"). */
+export function launchScript(file: string, args: string[] = []): ChildProcess {
+	const script = path.join(path.dirname(fileURLToPath(import.meta.url)), file);
+	return spawn(
+		"powershell",
+		["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script, ...args],
+		{ stdio: "ignore" },
+	);
+}

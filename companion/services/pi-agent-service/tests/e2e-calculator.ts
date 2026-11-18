@@ -45,6 +45,12 @@ interface Task {
 	/** What Calculator's display must show at the end. */
 	expect: number;
 	start: Start;
+	/**
+	 * Sent first, in the same conversation, and not judged. The founder's
+	 * follow-ups ("um now try …") came right after a Calculator task; sent
+	 * alone, nothing says to use Calculator.
+	 */
+	after?: string;
 }
 
 // Reason: Standard-mode Calculator has no operator precedence. Where a task
@@ -63,7 +69,10 @@ const TASKS: Task[] = [
 	// don't say how to key them, so the right answer is the arithmetic one —
 	// Standard mode keyed straight through gives 11,764,000 and 291,555.
 	{ ask: "Open Calculator and work out 128 × 46 + 99 - 105 × 2000", expect: -204013, start: "dirty" },
-	{ ask: "um now try 128 x 46 + 2 * 99 / 2", expect: 5987, start: "minimised" },
+	{ ask: "um now try 128 x 46 + 2 * 99 / 2", expect: 5987, start: "minimised", after: "Open Calculator and work out 128 × 46" },
+	// Founder's test 2 (18 Nov): the agent worked 99,000,000 out in its head
+	// and typed it with one zero too many.
+	{ ask: "nice now i have some couple of calculations to do, 10 x 100 x 1000 x 99 + 250 - 150 / 2", expect: 99000175, start: "dirty", after: "Open Calculator and work out 128 × 46" },
 ];
 
 interface Outcome {
@@ -145,6 +154,14 @@ async function runOne(task: Task): Promise<Outcome> {
 	let check = "none";
 	let repairs = 0;
 	try {
+		if (task.after) {
+			await runTask(agent, chatModel, requireApiKey(), task.after, task.after);
+			// Reason: the founder's follow-up came after he'd watched the first
+			// task; the starting state applies to the follow-up, not the first.
+			if (task.start === "minimised") await prepare("minimised");
+			actions.length = 0;
+			toolCalls = 0;
+		}
 		const done = await runTask(
 			agent,
 			chatModel,

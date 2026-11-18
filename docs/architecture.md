@@ -73,7 +73,7 @@ Port overridable with `ROUTELIO_ENGINE_PORT`.
 | Route | What it does |
 |---|---|
 | `POST /snapshot` | Live tree of a named window. Every node has a ref, plus `disabled` / `checked` / `selected` / `expanded` state |
-| `POST /do` | **What the agent uses.** A sequence of actions on one window, each naming its element (`"Two"`, `"Customer name"`) or a ref (`"#e12"`). Runs in order, stops at the first step it can't do, returns each step's verdict and effect |
+| `POST /do` | **What the agent uses.** A sequence of actions on one window, each naming its element (`"Two"`, `"Customer name"`) or a ref (`"#e12"`), or entering a value (`{ "enter": "128" }`). Runs in order, stops at the first step it can't do, returns each step's verdict and effect |
 | `POST /act` | Act on one ref: `click`, `open`, `right_click`, `select`, `toggle`, `expand`, `collapse`, `set_text`. Returns a verdict and what changed |
 | `POST /keys` | A key combo or text to a window — the only route that needs the foreground |
 | `POST /release` | Hand back a foreground still on loan |
@@ -85,6 +85,7 @@ Port overridable with `ROUTELIO_ENGINE_PORT`.
 | `snapshot.rs` | Walk a window, stamp refs, keep the elements. Restores a minimised window (without focus) first |
 | `resolve.rs` | Turn an element NAME into the one element it means — and refuse to guess between two |
 | `sequence.rs` | Run a list of actions in order, stop at the first that isn't done |
+| `enter.rs` | Enter a value as one step: into a named field, else on a keypad (the button for each character, found by name), else by keyboard. The model never spells a value out key by key |
 | `identity.rs` | Keep a ref on the same control when its runtime id changes between walks |
 | `window.rs` | Resolve a spoken window name — and refuse to guess between two. Skips cloaked "ghost" windows of suspended Store apps |
 | `strategy.rs` | How an action is delivered: UIA pattern first, real input last |
@@ -135,7 +136,7 @@ The brain. A Hono HTTP server on **3040** with SSE streaming, running
 | `what_happened` | The recorded timeline — what the user was doing, when |
 | `search_memory` | Keyword search over past screen activity |
 | `open_application` | Launch an app (via Terminator), or find it if already open; returns its live tree |
-| `click_element` | Click / open / select / toggle elements **by name, as one ordered sequence**. Background |
+| `click_element` | Click elements by name and enter values (`{ enter }`), **as one ordered sequence**. Background |
 | `type_text` | Set a named field's text (background, read back to confirm); or keystrokes to a window |
 | `press_key` | Key combos — `Enter`, `Ctrl+S`. Foreground tier |
 
@@ -143,13 +144,25 @@ Action tools return the engine's verdict first, then each step as "element →
 what it did", then what changed. The model names elements as the tree shows
 them; refs are a fallback for ambiguous or unnamed ones. A refused action
 stops the rest of the batch it was sent in (`tools/turn-guard.ts`).
+
+**Where did this number come from?** (`tools/provenance.ts`): before a
+value is entered, every multi-digit number in it must appear in the user's
+request or in something a window showed during the conversation (read-tool
+results and engine-reported effects — never the agent's own arguments). A
+number the agent worked out in its head is refused before anything is typed;
+it has to get an app to calculate it and use the displayed result. This
+proves a number is *real*, not that it is *right* — correctness is the result
+check's job.
 `@mediar-ai/terminator` is used only to launch apps.
 
 **The result check** (`run-task.ts`, `result-check.ts`): when a request
 changed something, one more look is taken and a separate model call (low
 reasoning, never shown the agent's own account) decides whether the outcome
-is what was asked for. A mismatch sends the agent back once; if it is still
-wrong, the agent is told to stop and say so. The verdict is streamed to the
+is what was asked for. It reads the windows that were acted on and the ones
+the agent read during the task (the source of a copy, say). A mismatch sends
+the agent back once — unless it came from a step the engine refused, which a
+retry can't fix; if it is still wrong after a retry, the agent is told to
+stop and say so. The verdict is streamed to the
 Chat view, which shows "Verified" only for this check — never for a step.
 
 **Pre-attached screen summary:** a small `[Screen context] Focused: X · Open: …`

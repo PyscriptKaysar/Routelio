@@ -5,6 +5,7 @@
  */
 
 import {
+	overlongKeyRuns,
 	clearSources,
 	noteObserved,
 	noteRequest,
@@ -63,6 +64,12 @@ check("an invented total is refused", same(unsourced("Total 3,750.80"), ["3750.8
 
 clearSources();
 check("after clearing, nothing is sourced", same(unsourced("1000"), ["1000"]));
+
+// ── Long numbers spelled out key by key ─────────────────────────
+check("a 3-digit run is allowed", same(overlongKeyRuns(["One", "Two", "Eight", "Multiply by"]), []));
+check("a 4-digit run is refused", same(overlongKeyRuns(["One", "Zero", "Zero", "Zero"]), ["1000"]));
+check("the founder's 99,000,000 is refused", same(overlongKeyRuns(["Nine", "Nine", "Zero", "Zero", "Zero", "Zero", "Zero", "Zero"]), ["99000000"]));
+check("a decimal point doesn't count as a digit", same(overlongKeyRuns(["One", "Two", "Decimal separator", "Five"]), []));
 
 console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
 process.exit(failures === 0 ? 0 : 1);

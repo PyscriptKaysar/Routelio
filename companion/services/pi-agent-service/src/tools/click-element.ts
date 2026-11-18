@@ -25,7 +25,14 @@ import type { AgentTool } from "@mariozechner/pi-agent-core";
 import { doSequence, observedText, type ActionKind, type SequenceResult, type SequenceStep } from "./engine-client.js";
 import { sequenceToolResult, type ActionDetails } from "./action-format.js";
 import { batchStopped, noteAction } from "./turn-guard.js";
-import { noteObserved, numbersFromKeyRuns, unsourced, unsourcedMessage } from "./provenance.js";
+import {
+	noteObserved,
+	numbersFromKeyRuns,
+	overlongKeyRuns,
+	spelledOutMessage,
+	unsourced,
+	unsourcedMessage,
+} from "./provenance.js";
 
 const Item = Type.Union([
 	Type.String({ description: "An element's NAME, exactly as the window's tree shows it." }),
@@ -134,9 +141,14 @@ export const clickElement: AgentTool<typeof ClickElementParams, ActionDetails> =
 
 		const stopped = batchStopped();
 		const invented = stopped ? [] : inventedNumbers(items);
+		const spelled = overlongKeyRuns(items.map((i) => (typeof i === "string" ? i : "|")));
 		let result: SequenceResult;
 		if (stopped) {
 			result = refused(params.window, items.length, stopped);
+		} else if (spelled.length > 0) {
+			// Reason: a long number keyed digit by digit is how a run of zeros
+			// gets miscounted. Refused before anything is clicked.
+			result = refused(params.window, items.length, spelledOutMessage(spelled));
 		} else if (items.length === 0) {
 			result = refused(params.window, 0, "No elements were named, so nothing was done.");
 		} else if (invented.length > 0) {
