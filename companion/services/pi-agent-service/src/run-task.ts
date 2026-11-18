@@ -148,7 +148,12 @@ export async function runTask(
 		// the agent was told so mid-task, it can't be clicked on a second try,
 		// and in testing a repair there only produced the same explanation
 		// two more times.
-		const blocked = actions.some(wasBlocked);
+		// Only when the agent STOPPED on a refusal (the last action): a refusal
+		// it already worked around — "2000 was spelled out, enter it as a
+		// value", then redone — must not block the repair of a later mistake.
+		// That happened in testing: no repair, and a wrong 11,764,000 stood.
+		const last = actions[actions.length - 1];
+		const blocked = last !== undefined && wasBlocked(last);
 		let explained = blocked;
 		while (check.verdict === "not_achieved" && !blocked && repairs < MAX_REPAIRS) {
 			repairs++;

@@ -6,7 +6,7 @@
  */
 
 import { execSync } from "node:child_process";
-import { snapshot } from "../../src/tools/engine-client.js";
+import { doSequence, snapshot } from "../../src/tools/engine-client.js";
 import type { RawUiaNode } from "../../src/tools/screen-utils.js";
 import { sleep } from "./harness.js";
 
@@ -54,4 +54,13 @@ export async function waitCalculatorGone(): Promise<void> {
 		if (!(await readCalculator())) return;
 		await sleep(250);
 	}
+}
+
+/** Put Calculator in Standard mode if it is in another one (it remembers its mode). */
+export async function ensureStandardMode(): Promise<void> {
+	const out = await snapshot("Calculator");
+	if (!out.ok || names(out.snapshot.tree).includes("Standard Calculator mode")) return;
+	await doSequence("Calculator", [{ target: "Open Navigation" }]);
+	await doSequence("Calculator", [{ target: "Standard Calculator" }]);
+	await sleep(500);
 }

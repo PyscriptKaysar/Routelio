@@ -31,7 +31,7 @@ import { runTask } from "../src/run-task.js";
 import { buildLiveScreenSummary } from "../src/tools/screen-context-summary.js";
 import { doSequence, releaseForeground, snapshot } from "../src/tools/engine-client.js";
 import { requireEngine, sleep } from "./fixtures/harness.js";
-import { closeCalculator, readCalculator, waitCalculatorGone } from "./fixtures/calculator.js";
+import { closeCalculator, ensureStandardMode, readCalculator, waitCalculatorGone } from "./fixtures/calculator.js";
 
 const RUNS = Number.parseInt(process.env.E2E_RUNS ?? "3", 10);
 const ONLY = process.env.E2E_ONLY;
@@ -107,6 +107,10 @@ async function prepare(start: Start): Promise<void> {
 		for (let i = 0; i < 30 && (await readCalculator())?.displayText === undefined; i++) await sleep(300);
 		await sleep(800);
 	}
+	// Reason: Calculator remembers its mode. In one run the agent switched to
+	// Scientific (which applies × before +) and every later run inherited it,
+	// so runs weren't comparable. Every run starts in Standard mode.
+	await ensureStandardMode();
 	// Reason: leave a half-finished sum behind, as a user's previous task
 	// would. An agent that doesn't start clean now gets the wrong answer, and
 	// one that just reads the display finds a number that isn't the answer.
