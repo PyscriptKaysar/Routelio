@@ -453,3 +453,120 @@ button ending in a red "Doesn't match what you asked" instead of a tick.
    called reliable beyond Calculator.
 4. Then Shadow Mode, as before: a recorded workflow is now a named sequence
    plus a result check, both of which exist.
+
+---
+
+## 11. Feedback 2 — make the tools do the work, not the prompt (18 Nov)
+
+**What the founder saw.** 128 × 46: right, verified. "10 x 100 x 1000 x 99 +
+250 - 150 / 2": wrong first time, right after it noticed. His review of the
+fix I proposed was the important part: *prompt rules for Calculator won't
+help the next app — the tool has to be good enough to rely on.* Agreed, and
+the evidence backs him: every big gain so far came from changing the tools,
+none from changing the model.
+
+**Root cause (engine log).** The agent never let Calculator calculate. It
+worked 99,000,000 and 75 out in its head and typed them in — the first time
+with **seven** zeros. Two tool problems made that likely:
+1. Entering a number meant listing one button per digit. Counting a run of
+   identical items is a known weak spot for any language model.
+2. Nothing stopped the agent entering a number it had made up.
+
+### What changed — all in the tools, nothing Calculator-specific
+
+| Change | Where |
+|---|---|
+| **Values are entered as values.** A sequence step can be `{ "enter": "99000000" }`; the engine fills a named field, or presses the keypad button for each character (found by name: "7" or "Seven"), or types it. No counting | `hands/enter.rs` |
+| **"Where did this number come from?"** Every multi-digit number the agent is about to enter must be in the user's request or something a window showed this conversation — read-tool output and engine-reported effects, never the agent's own arguments. Otherwise it's refused before anything is typed | `tools/provenance.ts` |
+| A run of 4+ digit keys spelled out one at a time is refused with "enter it as a value" — the agent kept spelling numbers out (4 of 5 Calculator sequences) despite the tool description | `tools/provenance.ts` |
+| The result check also reads the windows the agent **read** (the source of a copy), not only the ones it acted on | `result-check.ts` |
+| **Prompt cut from 8.9 KB to 5.8 KB.** The Calculator lines (digit by digit, × before +) are gone; tool usage lives in each tool's description. Perception lines, naming windows and safety are byte-for-byte unchanged (diffed), and no perception tool file was touched | `system-prompt.ts` |
+
+### A test that isn't Calculator
+
+`tests/e2e-data-entry.ts`: an invoice in one window (`fixtures/invoice-source.ps1`)
+copied into the form — the steel business's kind of work.
+
+- **Copy an invoice** (customer, material → dropdown, urgent → checkbox,
+  invoice no + amount → notes, submit).
+- **Fix a field** that was typed wrong.
+- **A value that must be calculated** (amount + 5% VAT). This one shows the
+  guard working without any Calculator rule: the agent typed its own answer
+  → refused; opened Calculator; tried `× 1.05` → refused (1.05 was its own
+  number); did `1875.40 + 5 %` → Calculator showed 1,969.17 → typed that.
+
+### Found on the way
+
+- **A leftover display is "on screen".** In two VAT runs the agent opened
+  Calculator, found 1,969.17 still showing from the previous run, and typed
+  it. The guard proves a number is real, not that it is right — correctness
+  is the result check's job. Test fixed to start each run with Calculator
+  closed.
+- **The founder's follow-ups need their conversation.** Sent as the first
+  message of a fresh chat, "nice now i have some couple of calculations to
+  do, …" never mentions Calculator, and the agent answered from its head
+  (right, but unchecked: nothing was changed, so nothing was verified). Sent
+  as he sent them — after a Calculator task — it uses Calculator. Open
+  question for the product: should Routelio do arithmetic itself when no app
+  is named? Its own answers aren't checked.
+- **Calculator had been switched to Scientific mode — by the agent.** Some
+  runs showed the whole expression and the × before + answer from straight
+  keying, others running totals. Cause: in one run the agent switched
+  Calculator to Scientific mode (which has precedence and parentheses — a
+  sensible move), and Calculator remembers its mode, so later runs inherited
+  it. The tests now start every run in Standard mode, so runs are comparable.
+- **"Clear entry" instead of "Clear".** With the Calculator example gone from
+  the prompt, the agent often reset with CE, which leaves a pending "73 +"
+  in place, so the first answer came out wrong. The result check caught it
+  every time and the repair fixed it — the general mechanism doing its job —
+  at the cost of one retry (15–30s). Not patched with a Calculator rule.
+- **A retry was skipped when it shouldn't have been.** The "don't retry
+  after a refused step" rule also fired for a refusal the agent had already
+  worked around ("2000 was spelled out — enter it as a value"), so a later
+  wrong 11,764,000 stood. Fixed: only a refusal the agent *stopped on*
+  blocks the retry.
+
+### Results
+
+Real model, real windows; every run judged by reading the app's own
+accessibility tree, never the agent's words.
+
+| Test | Result |
+|---|---|
+| Data entry, not Calculator (`e2e-data-entry.ts`): copy an invoice, fix a field, a value that must be calculated | **15/15** over two full runs |
+| Calculator, 11 tasks × 2 incl. the founder's new sum | **21/22** — the one failure was the retry bug above; after the fix, that task **3/3** |
+| The founder's follow-ups, sent as follow-ups in one conversation | **6/6** |
+| Real-window smoke test | **41/41** |
+| Form tasks (`e2e-agent-actions.ts`) | 13/14 — the miss was my test not recognising an honest phrasing ("did not change anything"); pattern widened |
+| Value entry actually used | 7 of 37 Calculator sequences before the spelled-out refusal → **39 of 58** after |
+| Result checker on recorded cases | 95/95 (checker prompt unchanged since) |
+| Perception (the founder's quick checks) | prompt lines byte-identical, perception tools untouched, unit tests pass; the live check (`tests/check-perception.ts`) is written but **not run** — see below |
+
+**Not measured — the OpenAI account ran out of credits** during the final
+run (*"You have no credits remaining"*). Two Calculator runs completed, then
+every model call failed. That run — Calculator in Standard mode throughout,
+after both fixes — and the live perception check are still to do. The app
+needs credits to work at all. (The error was surfaced on every call, not a
+blank "done": the earlier fix doing its job.)
+
+**Cost of the extra safety:** average Calculator task 41s (was 21s). Most of
+the difference is retries after the "Clear entry" mistake, which the check
+catches and the repair fixes.
+
+### Still open
+
+- **Re-measure once credits are back:** `npx tsx tests/e2e-calculator.ts`,
+  `tests/e2e-data-entry.ts`, `tests/e2e-agent-actions.ts`,
+  `tests/check-perception.ts`.
+- **The guard proves a number is real, not right.** A leftover value on
+  screen counts as a source. Correctness is the result check's job.
+- **Derived constants are refused** — `× 1.05` for "+5%". The agent found
+  another way (`+ 5 %`), but a task that genuinely needs a constant the user
+  didn't type (12 months, 100 for a percentage) will be refused until the app
+  produces it.
+- **Composed text with new numbers** (an email mentioning a date nobody
+  typed) is refused for the same reason.
+- **Arithmetic without an app.** If no app is named, the agent may answer
+  from its head, unchecked. A product decision, not a bug.
+- **Speed.** Retries are the price of the check; the "CE vs C" kind of slip
+  is common enough to matter.
