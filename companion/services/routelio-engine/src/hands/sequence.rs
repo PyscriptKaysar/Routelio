@@ -19,16 +19,21 @@ use serde::Serialize;
 
 use super::act::{self, ActRequest, ActionKind, Status};
 use super::diff::{self, Changes};
+use super::enter;
 use super::input::{self, FocusLoan};
 use super::resolve::{self, Pick, Target};
 use super::snapshot::Registry;
 
 pub struct StepRequest {
-    pub target: Target,
+    /// The element to act on. For an `enter` step, the field to fill (or none:
+    /// the window's keypad or keyboard).
+    pub target: Option<Target>,
     pub role: Option<String>,
     pub kind: ActionKind,
     pub text: Option<String>,
     pub replace: bool,
+    /// Enter this value as one step (see `enter.rs`).
+    pub enter: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,7 +133,7 @@ pub fn overall(steps: &[StepResult], requested: usize, changed: bool, closed: bo
     (Status::Ok, format!("All {requested} steps were delivered, in order."))
 }
 
-fn first_effect(changes: &Changes) -> Option<String> {
+pub fn first_effect(changes: &Changes) -> Option<String> {
     changes.changed.first().or(changes.added.first()).map(|line| {
         // "[Text] Display is 12 #e470: name …" → "Display is 12"
         let body = line.split(" #e").next().unwrap_or(line);
@@ -150,8 +155,30 @@ pub fn run(reg: &mut Registry, loan: &mut Option<FocusLoan>, hwnd: isize, reques
 
     let mut steps: Vec<StepResult> = Vec::new();
     for request in requests {
+        if let Some(value) = request.enter.as_deref() {
+            let step = enter::run(reg, loan, hwnd, request.target.as_ref(), value);
+            let halt = stopped(step.status);
+            steps.push(step);
+            if halt {
+                break;
+            }
+            continue;
+        }
+
         let lines = reg.session(hwnd).map(|s| s.lines.clone()).unwrap_or_default();
-        let (shown, resolved) = match &request.target {
+        let Some(target) = request.target.as_ref() else {
+            steps.push(StepResult {
+                requested: String::new(),
+                target: None,
+                status: Status::Refused,
+                summary: "A step named no element and no value to enter, so nothing was done.".to_string(),
+                method: None,
+                foreground: false,
+                effect: None,
+            });
+            break;
+        };
+        let (shown, resolved) = match target {
             Target::Ref(r) => (
                 format!("#e{r}"),
                 if reg.home_of(*r) == Some(hwnd) && lines.contains_key(r) {

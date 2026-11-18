@@ -73,6 +73,15 @@ export function targetName(target: string | null): string {
 	return name || role;
 }
 
+/**
+ * How a sequence step is named: the element acted on, or — for a value
+ * entered on a keypad or keyboard — the value itself, in quotes.
+ */
+export function stepName(s: { target: string | null; requested: string }): string {
+	if (s.target === "keypad" || s.target === "keyboard") return `"${s.requested}"`;
+	return targetName(s.target) || s.requested;
+}
+
 function where(foreground: boolean): string {
 	return foreground
 		? "used the real keyboard/mouse; the window was brought forward"
@@ -134,7 +143,7 @@ export function formatSequence(what: string, asked: string[], result: SequenceRe
 	if (result.steps.length > 0) {
 		lines.push("Steps carried out, in order (element → what it did):");
 		result.steps.forEach((s, i) => {
-			const who = targetName(s.target) || s.requested;
+			const who = stepName(s);
 			const did =
 				s.status === "refused" || s.status === "failed"
 					? `NOT DONE — ${s.summary}`
@@ -182,7 +191,7 @@ export function sequenceToolResult(
 			changes: changeLines(result),
 			tookMs: result.tookMs,
 			steps: result.steps.map((s) => ({
-				name: targetName(s.target) || s.requested,
+				name: stepName(s),
 				status: s.status,
 				effect: s.effect,
 			})),

@@ -17,6 +17,7 @@ import type { AgentTool, AgentToolResult } from "@mariozechner/pi-agent-core";
 import { Desktop } from "@mediar-ai/terminator";
 import { snapshot, type Snapshot } from "./engine-client.js";
 import { renderTree } from "./screen-utils.js";
+import { noteObserved } from "./provenance.js";
 import type { ActionDetails } from "./action-format.js";
 
 const OpenApplicationParams = Type.Object({
@@ -50,6 +51,12 @@ let desktop: InstanceType<typeof Desktop> | null = null;
 function getDesktop(): InstanceType<typeof Desktop> {
 	if (!desktop) desktop = new Desktop();
 	return desktop;
+}
+
+/** Record a window's contents as a source for entered values (provenance.ts). */
+function observed(text: string): string {
+	noteObserved(text);
+	return text;
 }
 
 function describe(snap: Snapshot): string {
@@ -106,7 +113,7 @@ export const openApplication: AgentTool<typeof OpenApplicationParams, ActionDeta
 				params.name,
 				"ok",
 				`"${params.name}" is already open ("${existing.snapshot.windowName}").${woken}`,
-				describe(existing.snapshot),
+				observed(describe(existing.snapshot)),
 				existing.snapshot.windowName,
 				false,
 			);
@@ -149,7 +156,7 @@ export const openApplication: AgentTool<typeof OpenApplicationParams, ActionDeta
 					params.name,
 					"ok",
 					`Opened "${params.name}" — its window "${opened.snapshot.windowName}" is up. (A new window takes the foreground; that is Windows' behaviour.)`,
-					describe(opened.snapshot),
+					observed(describe(opened.snapshot)),
 					opened.snapshot.windowName,
 					true,
 				);

@@ -109,7 +109,12 @@ fn default_action() -> ActionKind {
 #[derive(Deserialize)]
 struct DoStep {
     /// An element's name as it appears in the tree, or a ref written `#e12`.
-    target: String,
+    /// For an `enter` step, the field to fill — optional.
+    #[serde(default)]
+    target: Option<String>,
+    /// A value to enter as one step — see `hands/enter.rs`.
+    #[serde(default)]
+    enter: Option<String>,
     #[serde(default = "default_action")]
     action: ActionKind,
     #[serde(default)]
@@ -131,11 +136,12 @@ async fn do_sequence(State(hands): State<Hands>, Json(body): Json<DoBody>) -> Re
         .steps
         .into_iter()
         .map(|s| StepRequest {
-            target: resolve::parse_target(&s.target),
+            target: s.target.as_deref().map(resolve::parse_target),
             role: s.role,
             kind: s.action,
             text: s.text,
             replace: s.replace,
+            enter: s.enter,
         })
         .collect();
     hands.sequence(body.window, steps).await.map(Json).map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, e))

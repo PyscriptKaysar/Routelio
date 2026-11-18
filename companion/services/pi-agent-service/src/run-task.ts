@@ -13,6 +13,7 @@
 
 import type { Agent, AgentEvent } from "@mariozechner/pi-agent-core";
 import type { Api, Model } from "@mariozechner/pi-ai";
+import { noteObserved, noteRequest } from "./tools/provenance.js";
 import { checkResult, wasBlocked, wasDelivered, type ActionRecord, type ResultCheck } from "./result-check.js";
 
 /** How many times a failed check may send the agent back to fix things. */
@@ -107,10 +108,20 @@ export async function runTask(
 	signal?: AbortSignal,
 ): Promise<TaskOutcome> {
 	const actions: ActionRecord[] = [];
+	// Reason: what the user asked, and everything the read tools return, are
+	// the only places a number the agent enters may come from (provenance.ts).
+	// Action tools record their own engine-derived results; their full text
+	// would also echo the agent's own values back as "sources".
+	noteRequest(prompt);
 	const unsubscribe = agent.subscribe((event: AgentEvent) => {
 		if (event.type !== "tool_execution_end") return;
-		const details = (event.result as { details?: Record<string, unknown> } | undefined)?.details;
-		if (details?.kind === "action") actions.push(details as unknown as ActionRecord);
+		const result = event.result as { details?: Record<string, unknown>; content?: Array<{ type?: string; text?: string }> } | undefined;
+		const details = result?.details;
+		if (details?.kind === "action") {
+			actions.push(details as unknown as ActionRecord);
+		} else if (!event.isError) {
+			noteObserved((result?.content ?? []).map((p) => (p.type === "text" ? (p.text ?? "") : "")).join("\n"));
+		}
 	});
 
 	try {

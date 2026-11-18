@@ -17,6 +17,7 @@ import { pressKey } from "./tools/press-key.js";
 import { openApplication } from "./tools/open-application.js";
 import { SYSTEM_PROMPT } from "./system-prompt.js";
 import { resetTurnGuard } from "./tools/turn-guard.js";
+import { clearSources } from "./tools/provenance.js";
 
 // Reason: gpt-5.4-mini — a newer-generation "mini" that's much stronger than
 // gpt-4o-mini at pulling a specific element out of a large, noisy UIA tree
@@ -111,6 +112,8 @@ function pruneHistory(messages: AgentMessage[]): AgentMessage[] {
  * Throws immediately if DEEPSEEK_API_KEY is missing (fail-fast).
  */
 export function createAgent(): Agent {
+	// Reason: a new agent is a new conversation — see resetAgent.
+	clearSources();
 	const apiKey = process.env.OPENAI_API_KEY;
 	if (!apiKey) {
 		throw new Error(
@@ -173,6 +176,8 @@ export function resetAgent() {
 	if (agentInstance) {
 		agentInstance.clearMessages();
 	}
+	// A new conversation: values seen in the old one are no longer sources.
+	clearSources();
 }
 
 export function stopAgent() {

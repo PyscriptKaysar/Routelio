@@ -10,7 +10,8 @@
 
 import { Type, type Static } from "@sinclair/typebox";
 import type { AgentTool } from "@mariozechner/pi-agent-core";
-import { notDone, sendKeys } from "./engine-client.js";
+import { notDone, observedText, sendKeys } from "./engine-client.js";
+import { noteObserved } from "./provenance.js";
 import { toToolResult, type ActionDetails } from "./action-format.js";
 import { batchStopped, noteAction } from "./turn-guard.js";
 
@@ -48,6 +49,7 @@ export const pressKey: AgentTool<typeof PressKeyParams, ActionDetails> = {
 		const result = stopped
 			? notDone(stopped, "refused")
 			: await sendKeys(params.window, { keys: params.key }, signal);
+		noteObserved(observedText(result));
 		noteAction(result.status, label);
 		return toToolResult(`press_key ${params.key} in "${params.window}"`, label, result);
 	},

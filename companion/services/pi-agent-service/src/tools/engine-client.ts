@@ -69,9 +69,14 @@ export type ActionKind =
 	| "toggle"
 	| "set_text";
 
-/** One step of a sequence. `target` is an element NAME, or a ref written "#e12". */
+/**
+ * One step of a sequence. `target` is an element NAME, or a ref written
+ * "#e12". `enter` is a value entered as one step (see hands/enter.rs) — with
+ * a `target` it fills that field, without one it uses the keypad or keyboard.
+ */
 export interface SequenceStep {
-	target: string;
+	target?: string;
+	enter?: string;
 	action?: ActionKind;
 	role?: string;
 	text?: string;
@@ -201,6 +206,21 @@ export function act(
 	signal?: AbortSignal,
 ): Promise<ActResult> {
 	return actRequest("/act", { ref, action, ...opts }, signal);
+}
+
+/**
+ * Everything the engine reported about the window during a sequence — step
+ * effects and changes. Only engine-derived text, never the caller's own
+ * values: this feeds the provenance guard (provenance.ts).
+ */
+export function observedText(result: { steps?: StepOutcome[]; changes: ActChanges }): string {
+	const parts: string[] = [];
+	for (const s of result.steps ?? []) {
+		if (s.effect) parts.push(s.effect);
+		if (s.target && !["keypad", "keyboard"].includes(s.target)) parts.push(s.target);
+	}
+	parts.push(...result.changes.added, ...result.changes.removed, ...result.changes.changed);
+	return parts.join("\n");
 }
 
 /**

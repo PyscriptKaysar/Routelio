@@ -123,6 +123,22 @@ const stoppedSeq: SequenceResult = {
 	check("sequence: an unchanged window is said outright", nothing.includes("exactly as it was before the sequence"), nothing);
 }
 
+// ── Entered values are shown as values ──────────────────────────
+{
+	const entered: SequenceResult = {
+		...stoppedSeq,
+		status: "ok",
+		steps: [
+			{ requested: "Clear", target: "[Button] Clear #e26", status: "ok", summary: "", method: "invoke", foreground: false, effect: "Display is 0" },
+			{ requested: "128", target: "keypad", status: "ok", summary: "", method: "keypad", foreground: false, effect: "Display is 128" },
+		],
+	};
+	const text = formatSequence("x", ["Clear", '"128"'], entered);
+	check("a keypad value reads as the value, not 'keypad'", text.includes('2. "128" → Display is 128'), text);
+	const tool = sequenceToolResult("x", "Enter Clear · \"128\"", ["Clear", '"128"'], entered);
+	check("…in the feed too", tool.details.steps?.[1].name === '"128"', JSON.stringify(tool.details.steps));
+}
+
 // ── The batch guard ─────────────────────────────────────────────
 {
 	resetTurnGuard();

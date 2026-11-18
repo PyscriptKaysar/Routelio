@@ -10,7 +10,8 @@
 
 import { Type, type Static } from "@sinclair/typebox";
 import type { AgentTool } from "@mariozechner/pi-agent-core";
-import { doSequence, notDone, sendKeys } from "./engine-client.js";
+import { doSequence, notDone, observedText, sendKeys } from "./engine-client.js";
+import { noteObserved, unsourced, unsourcedMessage } from "./provenance.js";
 import { sequenceToolResult, toToolResult, type ActionDetails } from "./action-format.js";
 import { batchStopped, noteAction } from "./turn-guard.js";
 
@@ -66,6 +67,15 @@ export const typeText: AgentTool<typeof TypeTextParams, ActionDetails> = {
 			return toToolResult("type_text", label, notDone(stopped, "refused"));
 		}
 
+		// Reason: the same rule as click_element — a number the agent made up
+		// is never typed. See provenance.ts.
+		const invented = unsourced(params.text);
+		if (invented.length > 0) {
+			const label = `Type ${shown}`;
+			noteAction("refused", label);
+			return toToolResult("type_text", label, notDone(unsourcedMessage(invented), "refused"));
+		}
+
 		if (params.field) {
 			const field = params.field.trim();
 			const label = `Type ${shown} into ${field}`;
@@ -74,12 +84,14 @@ export const typeText: AgentTool<typeof TypeTextParams, ActionDetails> = {
 				[{ target: field, action: "set_text", text: params.text, replace: params.replace ?? false }],
 				signal,
 			);
+			noteObserved(observedText(result));
 			noteAction(result.status, label);
 			return sequenceToolResult(`type_text into "${field}" in "${params.window}"`, label, [field], result);
 		}
 
 		const label = `Type ${shown} in ${params.window}`;
 		const result = await sendKeys(params.window, { text: params.text }, signal);
+		noteObserved(observedText(result));
 		noteAction(result.status, label);
 		return toToolResult(`type_text into the focused control of "${params.window}"`, label, result);
 	},

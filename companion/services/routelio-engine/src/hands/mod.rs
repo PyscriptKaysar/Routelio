@@ -13,6 +13,7 @@
 
 pub mod act;
 pub mod diff;
+pub mod enter;
 pub mod identity;
 pub mod input;
 pub mod keys;
