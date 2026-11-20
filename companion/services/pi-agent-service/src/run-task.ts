@@ -19,6 +19,9 @@ import { checkResult, wasBlocked, wasDelivered, type ActionRecord, type ResultCh
 /** How many times a failed check may send the agent back to fix things. */
 const MAX_REPAIRS = 1;
 
+/** Thinking effort for the repair turn (see runTask). */
+const REPAIR_THINKING = "medium" as const;
+
 export type CheckPhase =
 	/** Looking at the window to judge the result. */
 	| "checking"
@@ -49,11 +52,23 @@ export function repairPrompt(check: ResultCheck): string {
 		check.problem ? `What is wrong: ${check.problem}` : "",
 		check.evidence ? `What the window shows now: ${check.evidence}` : "",
 		"",
-		"Put it right now: get back to a clean starting state (use the app's own clear/reset control if it has one) " +
-			"and do the affected part again, carefully. Do not repeat anything that already took effect and cannot be " +
-			"safely done twice (sending, submitting, saving, deleting).",
-		"If it cannot be put right — an element is disabled, missing, or the app won't allow it — do not try again: " +
-			"tell the user plainly what is wrong and what the window actually shows.",
+		// Reason: the first repair prompt said "do it again, carefully", and
+		// the agent did exactly the same thing again — in the founder's test it
+		// re-keyed a sum in the same calculator mode twice and got the same
+		// wrong answer, though it had used the right mode one request earlier.
+		// A repeat can't fix a cause that isn't in the keystrokes. So: explain
+		// first, from the evidence, then change the approach.
+		"Before acting, work out WHY it came out wrong. Your step results show what the window did after each step " +
+			'("element → what it did") — compare that with what you expected at each step. Look for how the app ' +
+			"behaves differently from what you assumed: a mode, a setting or option, a filter, a format, the order it " +
+			"applies things in, input left over from before. Check the window for controls that change that behaviour " +
+			"(settings, modes, options, menus).",
+		"Then put it right with a DIFFERENT approach that removes that cause — change the setting or mode, use another " +
+			"control, or change the order. Repeating what you already did, the same way, will give the same result. " +
+			"Start from a clean state (use the app's own clear/reset control if it has one). Do not repeat anything that " +
+			"already took effect and cannot be safely done twice (sending, submitting, saving, deleting).",
+		"If it cannot be put right — an element is disabled or missing, or the app won't allow it — do not keep trying: " +
+			"tell the user plainly what is wrong, what you think the cause is, and what could be changed to fix it.",
 		"Never present a result you know is wrong as the answer.",
 	]
 		.filter((l) => l !== "")
@@ -68,9 +83,10 @@ export function ownUpPrompt(check: ResultCheck): string {
 		check.problem ? `What is wrong: ${check.problem}` : "",
 		check.evidence ? `What the window shows now: ${check.evidence}` : "",
 		"",
-		"Do not take any more actions. In one or two plain sentences, tell the user: what they asked for, what the " +
-			"window actually shows, and that this is NOT the correct result. Do not apologise at length and do not " +
-			"offer the wrong value as the answer.",
+		"Do not take any more actions. In a few plain sentences, tell the user: what they asked for, what the " +
+			"window actually shows, and that this is NOT the correct result. Then say what you think is causing it and " +
+			"what could be changed to get it right (a setting, a mode, an option in the app) — so the user can decide. " +
+			"Do not apologise at length and do not offer the wrong value as the answer.",
 	]
 		.filter((l) => l !== "")
 		.join("\n");
@@ -159,7 +175,16 @@ export async function runTask(
 			repairs++;
 			onCheck?.({ type: "result_check", phase: "retrying", check });
 			const before = actions.length;
-			await promptOrThrow(agent, repairPrompt(check));
+			// Reason: working out why a result is wrong is harder than doing the
+			// task, and this turn only happens after something went wrong — so
+			// it gets more thinking, without slowing every normal task.
+			const usual = agent.state.thinkingLevel;
+			if (usual !== "off") agent.setThinkingLevel(REPAIR_THINKING);
+			try {
+				await promptOrThrow(agent, repairPrompt(check));
+			} finally {
+				agent.setThinkingLevel(usual);
+			}
 			const redone = actions.slice(before);
 			// The agent explained instead of acting: its explanation stands.
 			if (!redone.some(wasDelivered)) {

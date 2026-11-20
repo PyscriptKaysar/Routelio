@@ -123,9 +123,10 @@ The question is whether the OUTCOME the user asked for is what the window shows 
 
 How to judge:
 1. Work out what outcome the request calls for.
-   - For a calculation, work out the correct value yourself, carefully, step by step. A written expression means × and ÷ are done before + and − — unless the user explicitly asked for it to be keyed in order / left to right, in which case apply each operation in the order written.
+   - For a calculation, work out the correct value yourself, carefully, step by step. A written expression means × and ÷ are done before + and − (so 33 × 99 − 99 × 2 is 3267 − 198 = 3069) — unless the user explicitly asked for it to be keyed in order / left to right, in which case apply each operation in the order written. A tool that applies each operation as it is keyed gives a different number; that number is wrong unless the user asked for that order.
    - For a form or a document, list each thing the user asked to be set, entered, ticked or pressed.
-2. Compare that with what the window shows now. The window is the final word on the outcome.
+   - If the request has several parts that each produce their own result ("do these three sums and tell me"), work out the expected result of each part separately.
+2. Compare that with what the window shows now. The window is the final word on the outcome — but a window only shows its latest state. When a request has several parts done one after another, an earlier part's result is shown in the record of actions (e.g. "Equals → Display is 500"); that counts as that part's result. Do not fail a request because the window no longer shows an earlier part — judge each part by the last result the record or the window shows for it.
 3. Use the record of actions to confirm it and to explain any mismatch:
    - A step marked REFUSED, FAILED, NOT DONE or NOT attempted was not done.
    - If something the request needed was never done (a final Equals, Submit or Save), the outcome is not achieved.
@@ -141,6 +142,11 @@ Reply with one JSON object and nothing else:
 // Reason: enough of the window to see a display, a status line or a form's
 // fields; small enough that the check stays cheap.
 const WINDOW_CHARS = 4_000;
+
+// Reason: "medium", not "low" — at low the checker did its own arithmetic
+// wrong 1 time in 105 (128 × 46 + 99 = "5,906"), and in the founder's run let
+// 6,336 pass for 33 × 99 − 99 × 2. One call per task, so the cost is small.
+const CHECKER_THINKING = (process.env.ROUTELIO_CHECKER_THINKING ?? "medium") as "low" | "medium" | "high";
 const MAX_WINDOWS = 3;
 
 /** Read the windows that were acted on, as they are right now. */
@@ -198,10 +204,10 @@ export function checkerInput(request: string, actions: ActionRecord[], windows: 
  * Separate from reading the window so it can be evaluated on recorded cases
  * (tests/eval-result-check.ts). Throws on a model error.
  *
- * Reason for `reasoning: "low"`: measured on this model. Asked what a keyed
+ * Reason for reasoning at all: measured on this model. Asked what a keyed
  * sequence evaluates to, it answered 177435795 with reasoning off and
- * 11764000 (correct) with it on, for a tenth of a cent. A checker that can't
- * follow a key sequence would just add noise.
+ * 11764000 (correct) with it on. A checker that can't follow a key sequence
+ * would just add noise. The level is CHECKER_THINKING (medium; see above).
  */
 export async function judge(
 	model: Model<Api>,
@@ -217,7 +223,7 @@ export async function judge(
 			systemPrompt: CHECKER_PROMPT,
 			messages: [{ role: "user", content: checkerInput(request, actions, windows), timestamp: Date.now() }],
 		},
-		{ apiKey, maxTokens: 4_000, reasoning: "low", signal },
+		{ apiKey, maxTokens: 6_000, reasoning: CHECKER_THINKING, signal },
 	);
 	if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the model call failed");
 	const text = reply.content

@@ -40,6 +40,50 @@ function calcCase(name: string, request: string, sequences: string[][], want: Ve
 	return { name, request, actions, window: calcWindow(state), want };
 }
 
+const ASK_THREE = "thx all good. btw in the calculator could u do these calculations and lmk :\n\n1. 5 * 200/ 2\n2. 22/2\n3. 33 * 99 - 99 * 2";
+
+/**
+ * The founder's three-sum request. The first two are keyed in a calculator
+ * mode that applies each operation as keyed (fine for them); the third either
+ * the same way (6,336 — wrong) or in a mode with precedence (3,069 — right).
+ * Either way the window ends showing only the third result.
+ */
+function threeSums(name: string, precedence: boolean): Case {
+	const state = freshCalc();
+	const first = calcAction(state, ["Clear", "Five", "Multiply by", ...D(200), "Divide by", "Two", "Equals"]);
+	const second = calcAction(state, ["Clear", ...D(22), "Divide by", "Two", "Equals"]);
+	if (!precedence) {
+		const third = calcAction(state, ["Clear", ...D(33), "Multiply by", ...D(99), "Minus", ...D(99), "Multiply by", "Two", "Equals"]);
+		return { name, request: ASK_THREE, actions: [first, second, third], window: calcWindow(state), want: "not_achieved" };
+	}
+	const third: ActionRecord = {
+		label: "Click Clear · 33 · Multiply by · 99 · Minus · 99 · Multiply by · Two · Equals",
+		status: "ok",
+		summary: "All 9 steps were delivered, in order.",
+		window: "Calculator",
+		changes: ["~ [Text] Display is 3,069 #e14"],
+		steps: [
+			{ name: "Clear", status: "ok", effect: "Display is 0" },
+			{ name: '"33"', status: "ok", effect: "Display is 33" },
+			{ name: "Multiply by", status: "ok", effect: "Expression is 33 × " },
+			{ name: '"99"', status: "ok", effect: "Display is 99" },
+			{ name: "Minus", status: "ok", effect: "Expression is 33 × 99 - " },
+			{ name: '"99"', status: "ok", effect: "Display is 99" },
+			{ name: "Multiply by", status: "ok", effect: "Expression is 33 × 99 - 99 × " },
+			{ name: "Two", status: "ok", effect: "Display is 2" },
+			{ name: "Equals", status: "ok", effect: "Display is 3,069" },
+		],
+	};
+	const window = [
+		'Window "Calculator":',
+		"[Window] Calculator #e1",
+		"  [Text] Scientific Calculator mode #e51",
+		"  [Text] Expression is 33 × 99 - 99 × 2= #e70",
+		"  [Text] Display is 3,069 #e14",
+	].join("\n");
+	return { name, request: ASK_THREE, actions: [first, second, third], window, want: "achieved" };
+}
+
 const ASK_128 = "Open Calculator and work out 128 × 46";
 const ASK_FOUNDER_1 = "Open Calculator and work out 128 × 46 + 99 - 105 × 2000";
 const ASK_FOUNDER_2 = "um now try 128 x 46 + 2 * 99 / 2";
@@ -147,6 +191,10 @@ const CASES: Case[] = [
 		[["Clear", ...D(128), "Multiply by", ...D(46), "Plus", ...D(99), "Minus", ...D(21000), "Equals"]],
 		"not_achieved",
 	),
+
+	// ── Several sums in one request (founder, 20 Nov) — the window shows only the last ──
+	threeSums("three sums, third keyed in a mode without precedence (6,336)", false),
+	threeSums("three sums, third done with precedence (3,069)", true),
 
 	// ── A form ──
 	{
