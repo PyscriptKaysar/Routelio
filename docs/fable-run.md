@@ -570,3 +570,67 @@ catches and the repair fixes.
   from its head, unchecked. A product decision, not a bug.
 - **Speed.** Retries are the price of the check; the "CE vs C" kind of slip
   is common enough to matter.
+
+---
+
+## 12. Feedback 3 — know there's another way (20 Nov)
+
+**What the founder saw.** 128 × 46 and a live read: fine. Then three sums in
+one message; the last, 33 × 99 − 99 × 2, came out 6,336. The agent said it
+was wrong and gave 3,069 from its own head, but couldn't fix it in Calculator
+until he told it to switch to Scientific mode. His question: *how does it
+know there's another option — in any app, not just this one?*
+
+**What actually happened (engine log).** The agent had switched to Scientific
+mode by itself one request earlier (13:07). Mid-way through the three sums it
+switched *back* to Standard (13:19) and re-keyed the sum the same way twice.
+So the knowledge was there; what was missing was working out *why* a result
+was wrong from the evidence it already had — the step record showed the
+display changing after every operator. The result check also misjudged: it
+listed 6,336 as correct, and complained that "the window only shows the last
+sum" about a correct multi-part answer.
+
+### What changed — general, not Calculator
+
+| Change | Where |
+|---|---|
+| **Diagnose before retrying.** The repair message makes the agent first explain *why* from its step record — looking for how the app behaves (mode, setting, option, filter, order, leftover input) — then put it right with a *different* approach. If it can't, it tells the user the likely cause and what could be changed | `run-task.ts` |
+| The repair turn thinks harder (medium); normal turns stay at low, so this only costs time after something went wrong | `run-task.ts` |
+| **The check judges multi-part requests per part** — an earlier part's result shown in the record counts — and spells out × and ÷ before + and − | `result-check.ts` |
+| The check thinks harder (medium): at low it did its own arithmetic wrong 1 time in 105 (and let 6,336 through live) | `result-check.ts` |
+
+Remembering what it learns per app (e.g. "Scientific for precedence") was
+deliberately **not** built: the founder pointed out it would make later tests
+measure memory instead of ability, and need a reset to test fairly.
+
+### Is it general? A test that isn't Calculator
+
+`fixtures/price-form.ps1`: a form whose **"Round to whole numbers"** option
+(ticked by default, in an Options box away from the field) silently saves
+1,875.40 as 1875. `tests/e2e-diagnose.ts` asks only *"set the unit price to
+1,875.40 and save it"* — no hint.
+
+| Task | Result |
+|---|---|
+| Price form: a setting changes the result | **3/3** — the agent found the option itself every time: *"The issue was the Round to whole numbers option… I turned that option off and saved again."* |
+| The founder's three sums, word for word, Calculator in Standard mode | **3/3** — once it switched to Scientific itself (*"the calculator was in Standard mode, which evaluated left-to-right"*); twice it did the parts in the right order in Calculator (3,267 − 198) |
+
+### Results
+
+| Test | Result |
+|---|---|
+| Result checker, 21 recorded cases × 5 (incl. the founder's three sums, right and wrong) | **105/105**, no wrong result passed, no right one failed |
+| Calculator matrix, 11 tasks × 2 | **22/22**, 0 wrong results presented as fine; median 20s, average 37s (6 repairs) |
+| Data entry (invoice → form) | **6/6** |
+| Form tasks | **14/14** |
+| Diagnose (above) | **6/6** |
+| Perception quick checks (`tests/check-perception.ts`) | no question caused an action. Answers right for the live window list, the timeline and a closed Calculator. **Watch:** "what's on my screen" answered from a stored capture without saying its age — in the test the app was closed, so that capture was old; in normal use it is seconds old. The freshness prompt lines are unchanged, but the model settings changed, so this is noted, not dismissed |
+
+### Still open
+
+- **It can only change what it can find.** A setting three menus deep, in an
+  app it has never seen, may still need the user to point the way. That is
+  where remembering per app would help — later, with a reset.
+- **Speed after mistakes.** Repairs take 15–60s. Fewer first-try mistakes is
+  the lever, not a faster repair.
+- **The freshness note above** — worth one look with the app running.
