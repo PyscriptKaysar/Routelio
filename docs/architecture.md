@@ -82,7 +82,7 @@ Port overridable with `ROUTELIO_ENGINE_PORT`.
 
 | File | Job |
 |---|---|
-| `snapshot.rs` | Walk a window, stamp refs, keep the elements. Restores a minimised window (without focus) first |
+| `snapshot.rs` | Walk a window, stamp refs, keep the elements, read each control's state (checked, selected, expanded/collapsed; for WinForms/Win32 menus, which have neither pattern, a ticked item or a menu header from the older MSAA state bits). Restores a minimised window (without focus) first |
 | `resolve.rs` | Turn an element NAME into the one element it means — and refuse to guess between two |
 | `sequence.rs` | Run a list of actions in order, stop at the first that isn't done |
 | `enter.rs` | Enter a value as one step: into a named field, else on a keypad (the button for each character, found by name), else by keyboard. The model never spells a value out key by key |
@@ -155,8 +155,17 @@ proves a number is *real*, not that it is *right* — correctness is the result
 check's job.
 `@mediar-ai/terminator` is used only to launch apps.
 
+**Looking behind controls** (`tools/reveal.ts`): a tree only shows what is on
+screen, and the model's idea of an app can be wrong. Every live read (and
+`open_application`) ends with a "May reveal more when pressed" line naming
+the toggles, menus, closed dropdowns and tabs not open. The agent may press
+one just to look; the engine's diff says what appeared ("Log" → "Log base
+Y"). It must close or undo what it opened only to look, keep changes the task
+needed, and never press anything that saves, sends or deletes to look. When
+an action leaves a menu open, its result says so and to close it with Escape.
+
 **The result check** (`run-task.ts`, `result-check.ts`): when a request
-changed something, one more look is taken and a separate model call (low
+changed something, one more look is taken and a separate model call (medium
 reasoning, never shown the agent's own account) decides whether the outcome
 is what was asked for. It reads the windows that were acted on and the ones
 the agent read during the task (the source of a copy, say). A mismatch sends

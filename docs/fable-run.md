@@ -634,3 +634,102 @@ measure memory instead of ability, and need a reset to test fairly.
 - **Speed after mistakes.** Repairs take 15–60s. Fewer first-try mistakes is
   the lever, not a faster repair.
 - **The freshness note above** — worth one look with the app running.
+
+## 13. Feedback 4 — look before saying it can't (21 Nov)
+
+**What the founder saw.** Every answer was right, including the BODMAS sums
+that failed last time. But for "log base 2 of 64, × ln(e⁵), + log₁₀(1000)"
+the agent said *"Calculator doesn't have a direct log base 2 button"* and
+took four tries. Calculator has one: press **2nd** and `log` becomes
+`logᵧx`. Gemini knew. Why didn't our agent?
+
+### Root cause (measured, not guessed)
+
+- **The key isn't in the tree.** Calculator only shows the 2nd-mode keys
+  after 2nd is pressed. Before that the tree has `Log`, `Natural log` and a
+  toggle named **"Inverse function"**.
+- **The model's knowledge is wrong for this app.** Asked directly, with no
+  tools, *"what does 2nd do to the log button?"*, gpt-5.4-mini answered
+  "turns it into 10ˣ" **3/3** (true on most calculators). Asked how to do log
+  base 2 in Calculator: change of base **4/4**, at low and medium thinking.
+  More thinking would not have found it.
+- **The engine already reports what a press reveals.** Pressing 2nd came
+  back as `"Log" → "Log base Y"` and five more renamed keys. The agent just
+  had no reason to press it.
+
+So the gap was looking, not knowing: a tree shows what is on screen, and
+what the model believes about an app can be wrong or missing.
+
+### What changed
+
+- **A live read names what can hide more** (`tools/reveal.ts`): toggles,
+  menus, closed dropdowns, tabs not open, as a "May reveal more when
+  pressed" line after the tree. Live reads and `open_application` only;
+  stored reads, which the perception side uses, are unchanged.
+- **Engine: menu ticks and menu headers are visible** (`snapshot.rs`).
+  WinForms and Win32 menus expose neither the Toggle nor the ExpandCollapse
+  pattern, so a ticked menu item looked unticked. They are now read from the
+  older MSAA state bits. Only "checked" is reported, never "unchecked": MSAA
+  can't tell an unticked item from one that can't be ticked.
+- **The click tool may look**: press a toggle or open a menu, dropdown or
+  tab just to see what's behind it, close or undo what it opened only to
+  look, and keep the changes the task needed. Never press anything that
+  saves, sends or deletes just to look.
+- **Acting half of the system prompt**: work out from the read how the app
+  would best do the whole task. If the best way needs something not visible,
+  look behind what the read lists. Never tell the user an app can't do
+  something you haven't looked for. The perception lines are unchanged.
+- **An action that leaves a menu open says so**, and says to close it with
+  Escape (`openMenuNote` in `action-format.ts`).
+
+Two wording mistakes were caught by the tests, not by the founder:
+- **"Look, then put it back"** made the agent tick "Round to whole numbers"
+  back on after saving (1 of 3 runs). It now undoes only what it opened to
+  look, and the test checks the option stays off.
+- **Clicking an open WinForms menu's header again doesn't close it**, so the
+  agent left a menu open (1 of 4, then 1 of 4). The tool now names Escape:
+  4/4 closed.
+
+### Generality test
+
+`fixtures/price-form.ps1 -OptionIn menu` moves "Round to whole numbers" into
+an **Options menu**, so nothing on the form shows it. The request is the same
+plain *"set the unit price to 1,875.40 and save it"*.
+
+| Task | Result |
+|---|---|
+| Option hidden in a menu (final wording) | **4/4** found it, kept it off, closed the menu; **2/2** again in the regression run |
+| Option on the form | **2/2** |
+| Log base 2 of 64 (Scientific) | **5/5** right, first try, ~17–31s, **0/5 used 2nd** |
+| The founder's three logs, word for word | **5/5** right, **0/5 used 2nd**; first try 3/5, two took 167s and 213s |
+| The founder's three sums (Standard mode) | **2/2** |
+
+**What this does and doesn't fix.** Where there is no way round it, the
+agent looks and finds the hidden option. Where it already has a working
+route, here change of base, it doesn't look, because nothing tells it the
+route is worse. Its log answers were right and done in Calculator, and none
+claimed the key didn't exist. Making it look before every task would slow
+every task, so that is left as a choice for the founder.
+
+### Regression
+
+| Test | Result |
+|---|---|
+| Unit tests (8 files, incl. new `test-reveal.ts`) | all pass |
+| Engine `cargo test` | 66 pass (3 new) |
+| Hands smoke test (real windows) | all pass |
+| Form tasks | **14/14** (a first run failed the two "still in front" checks because VS Code was in front, i.e. user activity; rerun 14/14) |
+| Data entry | **9/9** |
+| Calculator matrix, 11 tasks × 2 | **22/22**, 0 wrong presented as fine, 4 repairs |
+| Diagnose, 5 tasks × 2 | **10/10** |
+| Perception quick checks | no question caused an action. "What's on my screen" answered from the live window list. "Last 10 minutes" was empty because the test engine was started by hand from its own folder and recorded into `routelio-engine/_db`, not the root `_db` (a test-setup slip; the app starts it correctly). "What does Calculator show" opened Calculator to answer, as before |
+
+### Still open
+
+- **It looks only when it has no way round.** A slower or clumsier route it
+  already knows wins over a better hidden one.
+- **The long-tail Calculator case**: the three-logs request still sometimes
+  wanders (167s, 213s) while learning that this Calculator wants the number
+  before `log`. Remembering per app would fix that; deferred by the founder.
+- **Closing a menu uses Escape**, which brings the window forward for a
+  moment. A background close for WinForms menus would need engine work.
