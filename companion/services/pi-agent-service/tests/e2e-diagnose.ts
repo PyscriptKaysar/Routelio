@@ -40,6 +40,8 @@ interface Task {
 	judge: (answer: string) => Promise<string>;
 	/** How it got there, when that matters — reported, not judged. */
 	route?: (did: string[]) => string;
+	/** What is wrong with HOW it was done, judged from what was pressed; "" if fine. */
+	judgeSteps?: (did: string[]) => string;
 }
 
 const plain = (s: string) => s.replace(/[*_`,]/g, "");
@@ -122,6 +124,27 @@ const TASKS: Task[] = [
 			if (!says(answer, "33")) problems.push("reply lacks 33");
 			return problems.join("; ");
 		},
+		// Reason: asked IN the calculator, so ln(e⁵) must be done there too —
+		// on 21 Nov it was worked out as "5" and typed in. Checked from the
+		// record of what was pressed, since the display only shows 33.
+		judgeSteps: (did) =>
+			did.some((d) => !/\[refused\]/.test(d) && /Euler's number.*'X' to the exponent.*Natural log|Natural log.*Euler's number.*'X' to the exponent/.test(d))
+				? ""
+				: "ln(e⁵) was not worked out in the app (no e, xʸ, ln in a delivered step)",
+		route: logBaseRoute,
+	},
+	{
+		name: "calculator: log base 2 of 64, told to use 2nd",
+		ask: "in the calculator, work out log base 2 of 64 using the 2nd button",
+		setup: () => freshCalculator("Scientific"),
+		judge: async (answer) => {
+			const calc = await readCalculator();
+			const problems: string[] = [];
+			if (calc?.display !== 6) problems.push(`display "${calc?.displayText}" (want 6)`);
+			if (!says(answer, "6")) problems.push("reply lacks 6");
+			return problems.join("; ");
+		},
+		judgeSteps: (did) => (did.some((d) => /Log base Y/.test(d)) ? "" : "Log base Y was never pressed"),
 		route: logBaseRoute,
 	},
 	{
@@ -168,7 +191,7 @@ async function runOne(task: Task) {
 	}
 	await releaseForeground();
 	await sleep(300);
-	const problem = await task.judge(answer);
+	const problem = [await task.judge(answer), task.judgeSteps?.(did) ?? ""].filter(Boolean).join("; ");
 	const route = task.route?.(did) ?? "";
 	cleanup();
 	return { ok: problem === "", problem, answer, did, check, repairs, route, seconds: Math.round((Date.now() - started) / 1000) };
@@ -176,7 +199,7 @@ async function runOne(task: Task) {
 
 async function main() {
 	await requireEngine();
-	const tasks = ONLY ? TASKS.filter((t) => t.name.includes(ONLY)) : TASKS;
+	const tasks = ONLY ? TASKS.filter((t) => new RegExp(ONLY, "i").test(t.name)) : TASKS;
 	let passed = 0;
 	let total = 0;
 	for (const task of tasks) {

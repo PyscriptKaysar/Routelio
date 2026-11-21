@@ -733,3 +733,35 @@ every task, so that is left as a choice for the founder.
   before `log`. Remembering per app would fix that; deferred by the founder.
 - **Closing a menu uses Escape**, which brings the window forward for a
   moment. A background close for WinForms menus would need engine work.
+
+### Follow-up: do exactly what was asked (21 Nov)
+
+The founder's point: when he says *"calculate in the calculator"*, the
+calculator should calculate every part. In the runs above the agent sometimes
+worked ln(e⁵) = 5 out itself, or typed the answer as `6 × 5 + 3`. The result
+check let that pass because it allowed shortcuts. The made-up-number guard
+didn't catch it either, since it only covers numbers of two or more digits.
+
+- **Result check:** if the request *itself* says to do it in an app, every
+  operation it names must be done by the app. A worked-out number typed in is
+  "not achieved", even when the final number is right. A result the app showed
+  earlier may be reused. If the request says *how* (a button, a mode, a menu),
+  it must be done that way. Where the request says neither, shortcuts are
+  still fine. A first version also read an open Calculator window as "asked
+  in the calculator" and failed a request that never named it (2/2), so the
+  rule now goes only by the words of the request.
+- **Acting half of the prompt:** "if the user asked for it in an app, the app
+  does every part they named; if they said how, do it that way". Also, before
+  working around something it thinks the app can't do, look first.
+
+Measured, kept small to save credits:
+
+| Test | Result |
+|---|---|
+| Result check, 7 affected recorded cases × 2 (incl. the three logs done in the app vs ln(e⁵) worked out) | **14/14**, 0 false passes, 0 false fails |
+| The founder's three logs, word for word | **2/2** ended with every part worked out in Calculator. Both first tries took a shortcut (`× 5`; once `6 × 5 + 3`), and the check sent them back. **166s and 241s.** Change of base both times; 2nd not used |
+| "log base 2 of 64 using the 2nd button" | **2/2** used 2nd → Log base Y, result 6, 47–65s, after fumbling the key order once (this Calculator wants 64, Log base Y, 2) |
+
+**Still open:** the first try still takes the shortcut, so doing it exactly
+currently costs a repair (minutes, not seconds). Getting the first try right
+is the next lever.

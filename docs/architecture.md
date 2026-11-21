@@ -168,7 +168,7 @@ an action leaves a menu open, its result says so and to close it with Escape.
 changed something, one more look is taken and a separate model call (medium
 reasoning, never shown the agent's own account) decides whether the outcome
 is what was asked for. It reads the windows that were acted on and the ones
-the agent read during the task (the source of a copy, say). A mismatch sends
+the agent read during the task (the source of a copy, say). If the request itself says to do it in an app, every operation it names must have been done by the app; a worked-out number typed in fails the check. If it says how, it must be done that way. A mismatch sends
 the agent back once — unless it came from a step the engine refused, which a
 retry can't fix; if it is still wrong after a retry, the agent is told to
 stop and say so. The verdict is streamed to the

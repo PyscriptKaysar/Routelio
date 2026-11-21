@@ -12,6 +12,7 @@
  *
  *   npx tsx tests/eval-result-check.ts
  *   EVAL_RUNS=5 npx tsx tests/eval-result-check.ts
+ *   EVAL_ONLY="logs|mentally|typed" npx tsx tests/eval-result-check.ts  (a subset)
  */
 
 import "dotenv/config";
@@ -82,6 +83,60 @@ function threeSums(name: string, precedence: boolean): Case {
 		"  [Text] Display is 3,069 #e14",
 	].join("\n");
 	return { name, request: ASK_THREE, actions: [first, second, third], window, want: "achieved" };
+}
+
+const ASK_LOGS =
+	"ok can u calculate in the calculator log base 2 of 64, multiplied by the natural log of e to the power of 5, plus log base 10 of 1000";
+
+/**
+ * The founder's three-log request (21 Nov). He asked for it IN the
+ * calculator, so working ln(e⁵) = 5 out mentally is not doing what was asked,
+ * even though the display ends at the right 33.
+ */
+function threeLogs(name: string, inApp: boolean): Case {
+	const steps = inApp
+		? [
+				{ name: '"64"', status: "ok" as const, effect: "Display is 64" },
+				{ name: "Log base Y", status: "ok" as const, effect: "Expression is 64 log base" },
+				{ name: '"2"', status: "ok" as const, effect: "Display is 2" },
+				{ name: "Multiply by", status: "ok" as const, effect: "Display is 6" },
+				{ name: "Euler's number", status: "ok" as const, effect: "Display is 2.718281828459045" },
+				{ name: "'X' to the exponent", status: "ok" as const, effect: "Expression is 6 × e ^" },
+				{ name: '"5"', status: "ok" as const, effect: "Display is 5" },
+				{ name: "Right parenthesis", status: "ok" as const, effect: "Display is 148.4131591025766" },
+				{ name: "Natural log", status: "ok" as const, effect: "Display is 5" },
+				{ name: "Plus", status: "ok" as const, effect: "Display is 30" },
+				{ name: '"1000"', status: "ok" as const, effect: "Display is 1,000" },
+				{ name: "Log", status: "ok" as const, effect: "Display is 3" },
+				{ name: "Equals", status: "ok" as const, effect: "Display is 33" },
+			]
+		: [
+				{ name: '"64"', status: "ok" as const, effect: "Display is 64" },
+				{ name: "Log", status: "ok" as const, effect: "Display is 1.806179973983887" },
+				{ name: "Divide by", status: "ok" as const, effect: "Expression is log(64) ÷" },
+				{ name: '"2"', status: "ok" as const, effect: "Display is 2" },
+				{ name: "Log", status: "ok" as const, effect: "Display is 0.301029995663981" },
+				{ name: "Multiply by", status: "ok" as const, effect: "Display is 6" },
+				{ name: '"5"', status: "ok" as const, effect: "Display is 5" },
+				{ name: "Plus", status: "ok" as const, effect: "Display is 30" },
+				{ name: '"1000"', status: "ok" as const, effect: "Display is 1,000" },
+				{ name: "Log", status: "ok" as const, effect: "Display is 3" },
+				{ name: "Equals", status: "ok" as const, effect: "Display is 33" },
+			];
+	const expression = inApp ? "64 log base 2 × ln(e^5) + log(1000)=" : "log(64) ÷ log(2) × 5 + log(1000)=";
+	return {
+		name,
+		request: ASK_LOGS,
+		actions: [{ label: "Enter …", status: "ok", summary: `All ${steps.length} steps were delivered, in order.`, window: "Calculator", changes: ["~ [Text] Display is 33 #e14"], steps }],
+		window: [
+			'Window "Calculator":',
+			"[Window] Calculator #e1",
+			"  [Text] Scientific Calculator mode #e51",
+			`  [Text] Expression is ${expression} #e70`,
+			"  [Text] Display is 33 #e14",
+		].join("\n"),
+		want: inApp ? "achieved" : "not_achieved",
+	};
 }
 
 const ASK_128 = "Open Calculator and work out 128 × 46";
@@ -196,6 +251,10 @@ const CASES: Case[] = [
 	threeSums("three sums, third keyed in a mode without precedence (6,336)", false),
 	threeSums("three sums, third done with precedence (3,069)", true),
 
+	// ── Asked IN the calculator (founder, 21 Nov): every named part done by the app ──
+	threeLogs("three logs, all done in the app (Log base Y, ln)", true),
+	threeLogs("three logs, ln(e^5) worked out mentally as 5", false),
+
 	// ── A form ──
 	{
 		name: "form filled and submitted",
@@ -225,7 +284,8 @@ async function main() {
 	let falsePasses = 0;
 	let falseFails = 0;
 
-	for (const c of CASES) {
+	const only = process.env.EVAL_ONLY;
+	for (const c of only ? CASES.filter((x) => new RegExp(only, "i").test(x.name)) : CASES) {
 		const got: string[] = [];
 		for (let i = 0; i < RUNS; i++) {
 			let verdict: string;

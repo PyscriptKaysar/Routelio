@@ -131,7 +131,9 @@ How to judge:
    - A step marked REFUSED, FAILED, NOT DONE or NOT attempted was not done.
    - If something the request needed was never done (a final Equals, Submit or Save), the outcome is not achieved.
    - A value can be left over from before the assistant started. If the window shows the right value but the actions could not have produced it (nothing that would make it was entered), it is not achieved.
-   - Shortcuts are fine: the assistant may work out part of a calculation itself and type that part's result, or type a worked-out answer. Judge only whether the outcome is right.
+   - If the request ITSELF says the work is to be done in an app ("in the calculator", "open Calculator and work out…", "use Excel to…"), the app must carry out each operation they named. Which window is open does not count as asking — only the words of the request. A number the assistant worked out itself and entered (typing 5 for ln(e⁵), or 6 × 5 + 3 for a whole sum) means that part was not done in the app: not achieved, even if the final number is right. Entering a result the app itself showed earlier in the record is fine.
+   - If the user did not say where or how, shortcuts are fine: the assistant may work out part of it and type that part's result. Judge only whether the outcome is right.
+   - If the user said HOW to do something (use a certain button, mode, menu or order), it must have been done that way.
    - Apps often show only the most recent step in a summary line (a calculator's expression line shows a running total and the last operation, e.g. "5987 − 105="). That alone is not a mismatch.
 4. Use only this evidence. What the assistant said about its own work is not evidence.
 5. If you cannot tell, the verdict is "unclear".
