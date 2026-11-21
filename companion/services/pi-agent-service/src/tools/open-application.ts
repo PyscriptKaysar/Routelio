@@ -16,7 +16,8 @@ import type { AgentTool, AgentToolResult } from "@mariozechner/pi-agent-core";
 // @ts-ignore — Terminator is a CJS native module
 import { Desktop } from "@mediar-ai/terminator";
 import { snapshot, type Snapshot } from "./engine-client.js";
-import { renderTree } from "./screen-utils.js";
+import { flattenAttributes, renderTree } from "./screen-utils.js";
+import { revealLine } from "./reveal.js";
 import { noteObserved } from "./provenance.js";
 import type { ActionDetails } from "./action-format.js";
 
@@ -60,10 +61,12 @@ function observed(text: string): string {
 }
 
 function describe(snap: Snapshot): string {
+	const reveal = revealLine(flattenAttributes(snap.tree));
 	return [
 		`**Window**: ${snap.windowName}`,
 		"**UI Tree** (live — every element has a ref after #):",
 		renderTree(snap.tree, TREE_CHARS),
+		...(reveal ? ["", reveal] : []),
 	].join("\n");
 }
 

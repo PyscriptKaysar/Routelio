@@ -64,6 +64,22 @@ export function changeLines(result: { changes: Changes }): string[] {
 	return lines;
 }
 
+/**
+ * A reminder when an action leaves a menu open. Pure.
+ *
+ * Reason: when the agent opened a menu only to check a setting, it sometimes
+ * left it open in the user's app. Said by the tool, where it happens, rather
+ * than as one more rule in the prompt.
+ */
+export function openMenuNote(result: { changes: Changes }): string | null {
+	const menus = result.changes.added.filter((l) => l.startsWith("[Menu]"));
+	if (menus.length === 0) return null;
+	const names = menus.map((l) => targetName(l)).join(", ");
+	// Reason: Escape, not clicking the header again — in WinForms/Win32 apps a
+	// second click on an open menu's header leaves it open (seen 21 Nov).
+	return `A menu is open now (${names}). If you opened it only to look, close it with Escape (press_key) before you finish.`;
+}
+
 /** `[Button] Save #e12 (disabled)` → `Save`. Falls back to the role. */
 export function targetName(target: string | null): string {
 	if (!target) return "";
@@ -107,6 +123,8 @@ export function formatActResult(what: string, result: ActResult): string {
 	} else if (delivered) {
 		lines.push("What changed in the window: nothing.");
 	}
+	const menu = openMenuNote(result);
+	if (menu) lines.push(menu);
 	return lines.join("\n");
 }
 
@@ -166,6 +184,8 @@ export function formatSequence(what: string, asked: string[], result: SequenceRe
 	} else if (result.steps.length > 0) {
 		lines.push("The window now: exactly as it was before the sequence.");
 	}
+	const menu = openMenuNote(result);
+	if (menu) lines.push(menu);
 	return lines.join("\n");
 }
 

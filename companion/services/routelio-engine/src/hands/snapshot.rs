@@ -14,7 +14,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
-use uiautomation::patterns::{UIExpandCollapsePattern, UISelectionItemPattern, UITogglePattern};
+use uiautomation::patterns::{
+    UIExpandCollapsePattern, UILegacyIAccessiblePattern, UISelectionItemPattern, UITogglePattern,
+};
 use uiautomation::types::{ExpandCollapseState, Handle, ToggleState};
 use uiautomation::UIElement;
 
@@ -96,8 +98,41 @@ fn read_state(el: &UIElement, role: &str) -> Option<String> {
             }
         }
     }
+    // Reason: WinForms and classic Win32 menus expose neither pattern — a
+    // ticked menu item and a menu header looked like plain items, so the
+    // agent couldn't see a setting kept in a menu was on, or that a header
+    // opens one. They do report both through the older MSAA state bits.
+    if role == "MenuItem" && parts.is_empty() {
+        if let Ok(bits) = el.get_pattern::<UILegacyIAccessiblePattern>().and_then(|p| p.get_state()) {
+            parts.extend(legacy_menu_state(bits));
+        }
+    }
 
     (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+/// MSAA state bits → the same words the patterns give. Pure.
+///
+/// # Reason
+/// MSAA has no "checkable" bit, so an unticked item can't be told apart from
+/// one that can't be ticked: only "checked" is reported, never "unchecked".
+fn legacy_menu_state(bits: u32) -> Vec<&'static str> {
+    const CHECKED: u32 = 0x10;
+    const EXPANDED: u32 = 0x200;
+    const COLLAPSED: u32 = 0x400;
+    const HAS_POPUP: u32 = 0x4000_0000;
+    let mut out = Vec::new();
+    if bits & CHECKED != 0 {
+        out.push("checked");
+    }
+    if bits & EXPANDED != 0 {
+        out.push("expanded");
+    } else if bits & COLLAPSED != 0 {
+        out.push("collapsed");
+    } else if bits & HAS_POPUP != 0 {
+        out.push("has menu");
+    }
+    out
 }
 
 /// State of one walk: hands out refs and keeps the element behind each.
@@ -298,5 +333,28 @@ impl Registry {
             tree: capture.tree,
             took_ms: started.elapsed().as_millis() as u64,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::legacy_menu_state;
+
+    #[test]
+    fn a_ticked_menu_item_reads_checked() {
+        assert_eq!(legacy_menu_state(0x10), vec!["checked"]);
+    }
+
+    #[test]
+    fn a_menu_header_says_it_opens_a_menu() {
+        assert_eq!(legacy_menu_state(0x4000_0000), vec!["has menu"]);
+        assert_eq!(legacy_menu_state(0x4000_0000 | 0x200), vec!["expanded"]);
+        assert_eq!(legacy_menu_state(0x400), vec!["collapsed"]);
+    }
+
+    #[test]
+    fn a_plain_item_says_nothing() {
+        // Reason: never "unchecked" — MSAA can't say whether it could be ticked.
+        assert!(legacy_menu_state(0).is_empty());
     }
 }

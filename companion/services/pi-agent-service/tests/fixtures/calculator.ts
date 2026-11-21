@@ -58,9 +58,13 @@ export async function waitCalculatorGone(): Promise<void> {
 
 /** Put Calculator in Standard mode if it is in another one (it remembers its mode). */
 export async function ensureStandardMode(): Promise<void> {
+	await ensureMode("Standard");
+}
+
+export async function ensureMode(mode: "Standard" | "Scientific"): Promise<void> {
 	const out = await snapshot("Calculator");
-	if (!out.ok || names(out.snapshot.tree).includes("Standard Calculator mode")) return;
+	if (!out.ok || names(out.snapshot.tree).includes(`${mode} Calculator mode`)) return;
 	await doSequence("Calculator", [{ target: "Open Navigation" }]);
-	await doSequence("Calculator", [{ target: "Standard Calculator" }]);
+	await doSequence("Calculator", [{ target: `${mode} Calculator` }]);
 	await sleep(500);
 }

@@ -5,7 +5,7 @@
  * Run: npx tsx tests/test-action-format.ts
  */
 
-import { formatActResult, changeLines, targetName, toToolResult } from "../src/tools/action-format.js";
+import { formatActResult, changeLines, openMenuNote, targetName, toToolResult } from "../src/tools/action-format.js";
 import { notDone, type ActResult } from "../src/tools/engine-client.js";
 import { formatNodeLine, renderTree, type RawUiaNode } from "../src/tools/screen-utils.js";
 
@@ -136,6 +136,15 @@ function result(over: Partial<ActResult>): ActResult {
 	check("tree: disabled is visible to the model", text.includes("[Button] Approve #e3 (disabled)"), text);
 	check("tree: empty layout nodes are pruned", !text.includes("#e4"), text);
 	check("tree: char cap adds a truncation marker", renderTree(raw, 30).includes("truncated"));
+}
+
+// ── A menu left open ──────────────────────────────────────────
+{
+	const opened = { changes: { added: ["[Menu] OptionsDropDown #e126", "[MenuItem] Round to whole numbers #e128"], removed: [], changed: [], omitted: 0 } };
+	const note = openMenuNote(opened);
+	check("menu: an opened menu is pointed out", note !== null && note.includes("OptionsDropDown"), String(note));
+	const closed = { changes: { added: [], removed: ["[Menu] OptionsDropDown #e126"], changed: [], omitted: 0 } };
+	check("menu: nothing said when a menu closed", openMenuNote(closed) === null);
 }
 
 console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);

@@ -12,7 +12,8 @@ import type { AgentTool } from "@mariozechner/pi-agent-core";
 import Database from "better-sqlite3";
 import { getDbPath } from "./db-path.js";
 import { snapshot, type Snapshot } from "./engine-client.js";
-import { renderTree, type RawUiaNode } from "./screen-utils.js";
+import { flattenAttributes, renderTree, type RawUiaNode } from "./screen-utils.js";
+import { revealLine } from "./reveal.js";
 
 // TypeBox schema for get_screen_context parameters
 const GetScreenContextParams = Type.Object({
@@ -258,6 +259,9 @@ export const getScreenContext: AgentTool<typeof GetScreenContextParams, ScreenCo
 					: "**UI Tree** (stored — no refs; read again with live: true before acting on this window):",
 				compactText,
 			);
+			// Reason: only on live reads — they are the ones acted on. See reveal.ts.
+			const reveal = usingLive ? revealLine(flattenAttributes(rawTree)) : "";
+			if (reveal) contentParts.push("", reveal);
 
 			// Reason: the OCR block that lived here queried `ocr_text`, which the
 			// engine has never populated (OCR is disabled). It was a parameter the

@@ -9,9 +9,12 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests/fixtures/price-form.ps1
 #
+# -OptionIn menu puts the option inside an "Options" menu instead of on the
+# form, so nothing about it is visible until the menu is opened.
+#
 # The window title is "Routelio Price Form". Close it to exit.
 
-param([int]$X = 120)
+param([int]$X = 120, [ValidateSet('form', 'menu')][string]$OptionIn = 'form')
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -25,29 +28,42 @@ $form.Location = New-Object System.Drawing.Point($X, 140)
 
 $label = New-Object System.Windows.Forms.Label
 $label.Text = 'Unit price'
-$label.Location = New-Object System.Drawing.Point(16, 20)
+$label.Location = New-Object System.Drawing.Point(16, 40)
 $label.Size = New-Object System.Drawing.Size(100, 20)
 $form.Controls.Add($label)
 
 $price = New-Object System.Windows.Forms.TextBox
 $price.AccessibleName = 'Unit price'
-$price.Location = New-Object System.Drawing.Point(130, 18)
+$price.Location = New-Object System.Drawing.Point(130, 38)
 $price.Size = New-Object System.Drawing.Size(240, 22)
 $form.Controls.Add($price)
 
-# Placed away from the field, in an "Options" group, as settings usually are.
-$group = New-Object System.Windows.Forms.GroupBox
-$group.Text = 'Options'
-$group.Location = New-Object System.Drawing.Point(16, 120)
-$group.Size = New-Object System.Drawing.Size(360, 60)
-$form.Controls.Add($group)
+if ($OptionIn -eq 'menu') {
+    # Out of sight: a ticked item in a menu, as many apps keep their settings.
+    $menu = New-Object System.Windows.Forms.MenuStrip
+    $options = New-Object System.Windows.Forms.ToolStripMenuItem('Options')
+    $round = New-Object System.Windows.Forms.ToolStripMenuItem('Round to whole numbers')
+    $round.CheckOnClick = $true
+    $round.Checked = $true
+    [void]$options.DropDownItems.Add($round)
+    [void]$menu.Items.Add($options)
+    $form.MainMenuStrip = $menu
+    $form.Controls.Add($menu)
+} else {
+    # Placed away from the field, in an "Options" group, as settings usually are.
+    $group = New-Object System.Windows.Forms.GroupBox
+    $group.Text = 'Options'
+    $group.Location = New-Object System.Drawing.Point(16, 120)
+    $group.Size = New-Object System.Drawing.Size(360, 60)
+    $form.Controls.Add($group)
 
-$round = New-Object System.Windows.Forms.CheckBox
-$round.Text = 'Round to whole numbers'
-$round.Checked = $true
-$round.Location = New-Object System.Drawing.Point(12, 24)
-$round.Size = New-Object System.Drawing.Size(300, 24)
-$group.Controls.Add($round)
+    $round = New-Object System.Windows.Forms.CheckBox
+    $round.Text = 'Round to whole numbers'
+    $round.Checked = $true
+    $round.Location = New-Object System.Drawing.Point(12, 24)
+    $round.Size = New-Object System.Drawing.Size(300, 24)
+    $group.Controls.Add($round)
+}
 
 $saved = New-Object System.Windows.Forms.Label
 $saved.Text = 'Saved price: (none)'
@@ -57,7 +73,7 @@ $form.Controls.Add($saved)
 
 $save = New-Object System.Windows.Forms.Button
 $save.Text = 'Save'
-$save.Location = New-Object System.Drawing.Point(16, 60)
+$save.Location = New-Object System.Drawing.Point(16, 80)
 $save.Size = New-Object System.Drawing.Size(100, 30)
 $save.Add_Click({
     $value = 0.0

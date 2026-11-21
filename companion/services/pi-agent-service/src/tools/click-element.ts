@@ -126,7 +126,10 @@ export const clickElement: AgentTool<typeof ClickElementParams, ActionDetails> =
 		"step as \"element → what it did\" and what the window shows now. It stops at the first step it cannot do " +
 		"and names the steps it did not attempt. Elements marked (disabled) cannot be clicked; a checkbox shows " +
 		"(checked)/(unchecked) — clicking a checked one unchecks it. If an app keeps earlier input, start the list " +
-		"with its own reset control.",
+		"with its own reset control. To find something that isn't visible, you may press a toggle, open a menu, " +
+		"dropdown or tab just to look — the result lists what appeared or changed. Afterwards close or undo what you " +
+		"opened ONLY to look, but keep any change the task needed. Never press anything that saves, sends, deletes or " +
+		"can't be undone just to look.",
 	parameters: ClickElementParams,
 
 	async execute(_toolCallId, params, signal) {
