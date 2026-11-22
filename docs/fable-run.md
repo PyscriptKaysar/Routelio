@@ -765,3 +765,88 @@ Measured, kept small to save credits:
 **Still open:** the first try still takes the shortcut, so doing it exactly
 currently costs a repair (minutes, not seconds). Getting the first try right
 is the next lever.
+
+## 14. Feedback 5 — Notepad's menu (22 Nov)
+
+**What the founder saw.** *"In Notepad, is word wrap on? If it is, turn it
+off."* The agent clicked View, said it couldn't see Word wrap, then guessed
+keys: Down + Enter switched the **Status bar** off, and **Ctrl+Shift+W closed
+the Notepad window** (it held an unsaved file). It got there in the end
+through Notepad's Settings page. Calculator's unit converter also hit several
+"fits more than one element" refusals on the way to a right answer.
+
+### Root causes (measured, step by step)
+
+The founder's guess was that the tree doesn't carry the tick, so OCR would
+be needed. It does carry it: with View open, `Word wrap` is a MenuItem with a
+Toggle pattern (`toggle=On`).
+
+1. **The engine dropped the open menu from its own reading.** Notepad's View
+   menu hangs off a `[Window] Popup` whose bounding rectangle is *empty*.
+   That reads back as (0,0,1,1), the exact shape of the hidden WebView
+   "browser chrome" the walk prunes. So the walk skipped it and the filter
+   deleted it. Found by probing: every UIA client (PowerShell, Rust with
+   CUIAutomation and CUIAutomation8) walked into the menu, and so did the
+   engine's walker; a temporary log in the walk showed the Popup never being
+   descended. The key-tip badges ("V", "W") have real bounds, so they did
+   show, which is why the earlier diff looked like "something changed".
+2. **Blind, the agent guessed shortcuts.** Nothing stopped a Ctrl/Alt
+   shortcut nobody had given.
+3. **Clicks right after opening a menu could hit a tie.** For a moment the
+   menu is drawn twice, so "Word wrap" matched two items and was refused.
+4. **Smaller:** Calculator's "Functions" is a list row with a button of the
+   same name inside it, refused as a tie every time. A confirmed tick on a
+   menu item that closes its menu left no trace in the diff, so the step's
+   effect read "S" (a key-tip) and the result check said "couldn't confirm".
+   And when the agent opened View again to double-check, it left it open.
+
+A first guess was also wrong: that WinUI 3 menus don't open in the
+background. With the walk fixed they do. Notepad stays behind VS Code, and the
+menu opens and is read with focus untouched. The bring-it-forward retry was
+kept as a fallback (e.g. a minimised window), not the main path.
+
+### What changed
+
+- **`uia.rs`:** the browser-chrome pruning never applies to a popup's root
+  (`Window`/`Menu` roles).
+- **`tools/shortcut-guard.ts`:** a Ctrl/Alt/Win shortcut is pressed only if
+  the user gave it or a window showed it (menus print theirs). Select-all,
+  copy, undo and find are always allowed; plain keys are never checked.
+- **`hands/popup.rs`** (new; the menu helpers moved out of `act.rs`):
+  - a background click that leaves a menu "expanded" with no items gets one
+    retry with the window in front;
+  - every menu the task opened is remembered, and `/release` (end of task)
+    closes any still open.
+- **`sequence.rs`:** a tied name gets one second look (400ms) before it is
+  refused. A real tie stays a tie.
+- **`resolve.rs`:** a list row and a button with the same name mean the button.
+- **`act.rs` / `sequence.rs`:** a confirmed tick flip is written into the
+  changes when the diff can't show it, and a step's effect keeps the state
+  ("Word wrap: checked → unchecked", not "Word wrap").
+
+OCR was not needed for this. It stays planned for windows with no usable
+tree (scans, custom-drawn apps), as its own piece of work.
+
+### Results (kept small to save credits)
+
+| Test | Result |
+|---|---|
+| Engine, by hand (no model): open View in a background Notepad, read the ticks, toggle Word wrap, reopen | menu read with ticks, Status bar untouched, VS Code stayed in front |
+| `tests/e2e-menus.ts` (new; uses the open Notepad and restores its settings) | **2/2**: View → Word wrap, ~20s, result check "achieved", Status bar unchanged, no menu left open, no shortcuts |
+| Unit tests (incl. new `test-shortcut-guard.ts`) and engine `cargo test` | all pass; engine 77 |
+| Hands smoke test (real windows) | all pass |
+| Form tasks / hidden-menu price form / Calculator set ×1 | **14/14**, **1/1**, **11/11** (0 wrong presented as fine) |
+
+**A test bug, owned:** the first versions of `e2e-menus.ts` read every tick
+as "off". A `\b` in a regex became a literal backspace character when the
+file was written through a Python heredoc. Runs judged before the fix are not
+counted above. The two counted runs were judged with the fixed reader, and
+the final state was confirmed by reading Notepad directly.
+
+### Still open
+
+- **Menus that open in a separate top-level window** (true Win32 `#32768`
+  menus) are read through `owned_windows`; not re-tested this round.
+- **A user who asks to *open* a menu** will see it closed at the end of the
+  task by the new `/release` tidy-up.
+- **OCR:** next, as its own plan.

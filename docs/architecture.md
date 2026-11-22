@@ -52,7 +52,7 @@ writes it to SQLite, plus a list of every visible window.
 | File | Job |
 |---|---|
 | `main.rs` | The 2s capture loop |
-| `uia.rs` | Accessibility-tree walk + the diff gate |
+| `uia.rs` | Accessibility-tree walk + the diff gate. Prunes hidden 1×1 browser chrome, but never a popup's root (`Window`/`Menu`): Windows 11 Notepad's open menu hangs off a popup that reports no size |
 | `capture.rs` | Visible-window context — title, app, bounds, z-order |
 | `http.rs` | Axum server on **3041**: `POST /capture`, plus the hands' routes |
 | `hands/` | **Acting.** See below |
@@ -76,15 +76,16 @@ Port overridable with `ROUTELIO_ENGINE_PORT`.
 | `POST /do` | **What the agent uses.** A sequence of actions on one window, each naming its element (`"Two"`, `"Customer name"`) or a ref (`"#e12"`), or entering a value (`{ "enter": "128" }`). Runs in order, stops at the first step it can't do, returns each step's verdict and effect |
 | `POST /act` | Act on one ref: `click`, `open`, `right_click`, `select`, `toggle`, `expand`, `collapse`, `set_text`. Returns a verdict and what changed |
 | `POST /keys` | A key combo or text to a window — the only route that needs the foreground |
-| `POST /release` | Hand back a foreground still on loan |
+| `POST /release` | End of a task: close any menu or drop-down the task opened and left open, and hand back a foreground still on loan |
 | `GET /windows` | Every open window right now (the stored list is capped at 12) |
 | `GET /desktop` | Foreground window, cursor, user idle time |
 
 | File | Job |
 |---|---|
 | `snapshot.rs` | Walk a window, stamp refs, keep the elements, read each control's state (checked, selected, expanded/collapsed; for WinForms/Win32 menus, which have neither pattern, a ticked item or a menu header from the older MSAA state bits). Restores a minimised window (without focus) first |
-| `resolve.rs` | Turn an element NAME into the one element it means — and refuse to guess between two |
-| `sequence.rs` | Run a list of actions in order, stop at the first that isn't done |
+| `resolve.rs` | Turn an element NAME into the one element it means — and refuse to guess between two (a list row and the button inside it, same name, mean the button) |
+| `sequence.rs` | Run a list of actions in order, stop at the first that isn't done. A tied name gets one second look first (a menu can be drawn twice while it opens) |
+| `popup.rs` | Menus and drop-downs: keep the borrowed foreground while one is open; if a background click "opened" one that shows nothing, open it again with the window in front; remember what the task opened so `/release` can close it |
 | `enter.rs` | Enter a value as one step: into a named field, else on a keypad (the button for each character, found by name), else by keyboard. The model never spells a value out key by key |
 | `identity.rs` | Keep a ref on the same control when its runtime id changes between walks |
 | `window.rs` | Resolve a spoken window name — and refuse to guess between two. Skips cloaked "ghost" windows of suspended Store apps |
@@ -138,7 +139,7 @@ The brain. A Hono HTTP server on **3040** with SSE streaming, running
 | `open_application` | Launch an app (via Terminator), or find it if already open; returns its live tree |
 | `click_element` | Click elements by name and enter values (`{ enter }`), **as one ordered sequence**. Background |
 | `type_text` | Set a named field's text (background, read back to confirm); or keystrokes to a window |
-| `press_key` | Key combos — `Enter`, `Ctrl+S`. Foreground tier |
+| `press_key` | Key combos — `Enter`, `Ctrl+S`. Foreground tier. A Ctrl/Alt/Win shortcut must come from the user or a window (`tools/shortcut-guard.ts`); select-all, copy, undo and find always allowed |
 
 Action tools return the engine's verdict first, then each step as "element →
 what it did", then what changed. The model names elements as the tree shows
