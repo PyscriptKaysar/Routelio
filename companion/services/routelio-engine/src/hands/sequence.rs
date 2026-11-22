@@ -83,6 +83,8 @@ impl SequenceResult {
 }
 
 const DIFF_CAP: usize = 25;
+/// How long to let a window settle before a second look at a tied name.
+const SETTLE_RETRY_MS: u64 = 400;
 
 fn stopped(status: Status) -> bool {
     matches!(status, Status::Refused | Status::Failed)
@@ -137,7 +139,14 @@ pub fn first_effect(changes: &Changes) -> Option<String> {
     changes.changed.first().or(changes.added.first()).map(|line| {
         // "[Text] Display is 12 #e470: name …" → "Display is 12"
         let body = line.split(" #e").next().unwrap_or(line);
-        body.split("] ").nth(1).unwrap_or(body).to_string()
+        let what = body.split("] ").nth(1).unwrap_or(body).to_string();
+        // Reason: a state change is the effect itself — "Urgent" alone hid
+        // whether it was ticked or unticked. A rename already shows the new
+        // name as `what`, so only state changes get the tail.
+        match line.split_once(": ") {
+            Some((_, change)) if change.contains(" → ") && !change.starts_with("name ") => format!("{what}: {change}"),
+            _ => what,
+        }
     })
 }
 
@@ -189,7 +198,19 @@ pub fn run(reg: &mut Registry, loan: &mut Option<FocusLoan>, hwnd: isize, reques
             ),
             Target::Name(name) => {
                 let for_text = request.kind == ActionKind::SetText;
-                let picked = resolve::pick(&lines, name, request.role.as_deref(), for_text);
+                let mut picked = resolve::pick(&lines, name, request.role.as_deref(), for_text);
+                let mut lines = lines;
+                // Reason: right after a click opens a menu, the window can
+                // briefly hold two copies of it (Notepad, 22 Nov: two "Word
+                // wrap" items mid-animation, one once settled). Look once
+                // more before calling it a tie; a real tie stays a tie.
+                if matches!(picked, Pick::Ambiguous(_)) {
+                    std::thread::sleep(std::time::Duration::from_millis(SETTLE_RETRY_MS));
+                    if reg.snapshot(hwnd, None).is_ok() {
+                        lines = reg.session(hwnd).map(|s| s.lines.clone()).unwrap_or_default();
+                        picked = resolve::pick(&lines, name, request.role.as_deref(), for_text);
+                    }
+                }
                 (
                     name.clone(),
                     match picked {
@@ -323,5 +344,12 @@ mod tests {
         c.changed.push("[Text] Display is 12 #e470: name \"Display is 1\" → \"Display is 12\"".into());
         assert_eq!(first_effect(&c).as_deref(), Some("Display is 12"));
         assert_eq!(first_effect(&Changes::default()), None);
+    }
+
+    #[test]
+    fn a_state_change_says_which_way_it_went() {
+        let mut c = Changes::default();
+        c.changed.push("[MenuItem] Word wrap #e518: checked → unchecked".into());
+        assert_eq!(first_effect(&c).as_deref(), Some("Word wrap: checked → unchecked"));
     }
 }

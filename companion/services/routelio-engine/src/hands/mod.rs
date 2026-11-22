@@ -17,6 +17,7 @@ pub mod enter;
 pub mod identity;
 pub mod input;
 pub mod keys;
+pub mod popup;
 pub mod routes;
 pub mod resolve;
 pub mod sequence;
@@ -121,6 +122,10 @@ fn run(rx: mpsc::Receiver<Job>) {
                 let _ = reply.send(result);
             }
             Job::Release { reply } => {
+                let closed = popup::close_left_open(&mut registry);
+                if closed > 0 {
+                    info!("release: closed {closed} menu(s) the task left open");
+                }
                 let had = loan.is_some();
                 if let Some(l) = loan.take() {
                     l.give_back();

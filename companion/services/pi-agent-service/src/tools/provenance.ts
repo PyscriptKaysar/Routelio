@@ -37,6 +37,11 @@ export function noteObserved(text: string): void {
 	remember(text);
 }
 
+/** Everything recorded so far — for other "where did this come from?" checks (shortcut-guard.ts). */
+export function sourceTexts(): readonly string[] {
+	return sources;
+}
+
 function remember(text: string): void {
 	if (!text) return;
 	sources.push(normalise(text));

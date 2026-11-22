@@ -22,6 +22,7 @@ use uiautomation::UIElement;
 use super::diff::{self, Changes, Line};
 use super::input::{self, FocusLoan, MouseClick};
 use super::keys;
+use super::popup::{self, settle_loan};
 use super::snapshot::Registry;
 use super::strategy::{self, Delivered, Expect, Step, Stop};
 
@@ -173,23 +174,6 @@ fn observe(
     Observed { changes, confirmed, window_closed: false }
 }
 
-/// A menu or drop-down list just appeared. These close the moment their
-/// window loses the foreground.
-fn popup_is_open(changes: &Changes) -> bool {
-    changes.added.iter().any(|l| l.starts_with("[Menu") || l.starts_with("[List]"))
-}
-
-/// Return a borrowed foreground — unless that would close a menu or
-/// drop-down the action just opened, in which case the loan stays out until
-/// a later action (or the end of the task) finds it gone.
-fn settle_loan(loan: &mut Option<FocusLoan>, changes: &Changes) {
-    if loan.is_some() && !popup_is_open(changes) {
-        if let Some(l) = loan.take() {
-            l.give_back();
-        }
-    }
-}
-
 fn expectation_text(expect: &Expect, confirmed: Option<bool>) -> Option<String> {
     let yes = confirmed == Some(true);
     Some(match expect {
@@ -200,6 +184,25 @@ fn expectation_text(expect: &Expect, confirmed: Option<bool>) -> Option<String> 
         Expect::Expanded(false) => if yes { "it is now collapsed" } else { "it did NOT collapse" }.to_string(),
         Expect::Text { .. } => if yes { "the field now holds the text" } else { "the field does NOT hold the text that was sent" }.to_string(),
     })
+}
+
+/// A tick the engine confirmed flipped, when the diff can't show it.
+///
+/// # Reason
+/// Ticking Notepad's Word wrap closes its menu, so the item — and its new
+/// state — is gone from the window before the next look. The flip WAS
+/// confirmed on the element; without this line the step's effect read "S"
+/// (a key-tip badge) and the result check couldn't confirm a correct job. Pure.
+pub fn confirmed_flip(expect: &Expect, confirmed: Option<bool>, target: Option<&str>, changes: &Changes) -> Option<String> {
+    let (Expect::ToggleFlippedFrom(Some(was)), Some(true), Some(t)) = (expect, confirmed, target) else {
+        return None;
+    };
+    let head = t.split(" (").next().unwrap_or(t);
+    if changes.changed.iter().any(|l| l.starts_with(head)) {
+        return None;
+    }
+    let (from, to) = if *was { ("checked", "unchecked") } else { ("unchecked", "checked") };
+    Some(format!("{head}: {from} → {to}"))
 }
 
 /// Turn "what was delivered" + "what was observed" into the final verdict.
@@ -256,8 +259,11 @@ fn finish(
     window: Option<String>,
     started: Instant,
 ) -> ActResult {
-    let seen = observe(reg, hwnd, before, windows_before, target_el, &delivered.expect);
+    let mut seen = observe(reg, hwnd, before, windows_before, target_el, &delivered.expect);
     settle_loan(loan, &seen.changes);
+    if let Some(line) = confirmed_flip(&delivered.expect, seen.confirmed, target.as_deref(), &seen.changes) {
+        seen.changes.changed.insert(0, line);
+    }
 
     let (status, mut summary) = verdict(
         &delivered.expect,
@@ -278,6 +284,45 @@ fn finish(
         window,
         changes: seen.changes,
         took_ms: started.elapsed().as_millis() as u64,
+    }
+}
+
+/// A background click "opened" a menu that never appeared (see popup.rs):
+/// close it again, bring the window forward, and open it once more. The
+/// foreground stays borrowed while the menu is open, so the next click can
+/// pick an item; it is handed back when the menu closes or the task ends.
+#[allow(clippy::too_many_arguments)]
+fn reopen_in_front(
+    reg: &mut Registry,
+    loan: &mut Option<FocusLoan>,
+    hwnd: isize,
+    el: &UIElement,
+    r: u32,
+    kind: ActionKind,
+    before: &BTreeMap<u32, Line>,
+    windows_before: &HashSet<isize>,
+    background_result: ActResult,
+    target: Option<String>,
+    window: Option<String>,
+    started: Instant,
+) -> ActResult {
+    let _ = strategy::run_steps(el, &[Step::Collapse]);
+    std::thread::sleep(Duration::from_millis(150));
+    if strategy::borrow_foreground(hwnd, loan).is_err() {
+        return background_result;
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    let plan: &[Step] = if kind == ActionKind::Expand { &[Step::Expand] } else { &[Step::Invoke, Step::Expand] };
+    match strategy::run_steps(el, plan) {
+        Ok(mut delivered) => {
+            delivered.foreground = true;
+            delivered.method = "opened with the window brought forward (its menus don't open in the background)";
+            finish(reg, loan, hwnd, before, windows_before, Some((r, el)), delivered, false, target, window, started)
+        }
+        Err(_) => {
+            settle_loan(loan, &Changes::default());
+            background_result
+        }
     }
 }
 
@@ -368,7 +413,19 @@ pub fn act(reg: &mut Registry, loan: &mut Option<FocusLoan>, req: ActRequest) ->
     };
 
     match attempt {
-        Ok(delivered) => finish(reg, loan, hwnd, &before, &windows_before, Some((r, &el)), delivered, false, target, window, started),
+        Ok(delivered) => {
+            let background = !delivered.foreground;
+            let result = finish(reg, loan, hwnd, &before, &windows_before, Some((r, &el)), delivered, false, target.clone(), window.clone(), started);
+            let live = reg.locate(r).map(|(_, e)| e.clone()).unwrap_or_else(|| el.clone());
+            let opening = matches!(req.kind, ActionKind::Click | ActionKind::Expand);
+            let result = if background && opening && popup::opened_nothing(&role, strategy::is_expanded(&live), &result.changes) {
+                reopen_in_front(reg, loan, hwnd, &live, r, req.kind, &before, &windows_before, result, target, window, started)
+            } else {
+                result
+            };
+            popup::note_if_open(reg, hwnd, &role, &live);
+            result
+        }
         Err(stop) => {
             settle_loan(loan, &Changes::default());
             let (status, why) = match stop {
@@ -433,6 +490,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_confirmed_flip_is_written_down_when_the_menu_took_it_away() {
+        let line = confirmed_flip(&Expect::ToggleFlippedFrom(Some(true)), Some(true), Some("[MenuItem] Word wrap #e518 (checked)"), &Changes::default());
+        assert_eq!(line.as_deref(), Some("[MenuItem] Word wrap #e518: checked → unchecked"));
+        // Already in the diff: not added twice. Not confirmed: never claimed.
+        let mut c = Changes::default();
+        c.changed.push("[CheckBox] Urgent #e6: unchecked → checked".into());
+        assert_eq!(confirmed_flip(&Expect::ToggleFlippedFrom(Some(false)), Some(true), Some("[CheckBox] Urgent #e6 (unchecked)"), &c), None);
+        assert_eq!(confirmed_flip(&Expect::ToggleFlippedFrom(Some(true)), Some(false), Some("[MenuItem] Word wrap #e518"), &Changes::default()), None);
+    }
+
+    #[test]
     fn a_click_that_changes_nothing_is_never_ok() {
         let (status, summary) = verdict(&Expect::Change, None, false, false, false);
         assert_eq!(status, Status::NoChange);
@@ -475,17 +543,5 @@ mod tests {
     #[test]
     fn closing_the_window_counts_as_an_effect() {
         assert_eq!(verdict(&Expect::Change, None, false, true, false).0, Status::Ok);
-    }
-
-    #[test]
-    fn an_open_menu_or_dropdown_keeps_the_foreground_loan() {
-        let mut c = Changes::default();
-        c.added.push("[MenuItem] Save #e40".to_string());
-        assert!(popup_is_open(&c));
-        c.added = vec!["[List] Category #e180".to_string()];
-        assert!(popup_is_open(&c));
-        // A dialog survives losing the foreground, so the loan is returned.
-        c.added = vec!["[Window] Save As #e41".to_string(), "[ListItem] row #e42".to_string()];
-        assert!(!popup_is_open(&c));
     }
 }

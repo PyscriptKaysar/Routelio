@@ -77,6 +77,21 @@ fn settle(candidates: Vec<u32>, lines: &BTreeMap<u32, Line>, for_text: bool) -> 
         }
     }
     let operable = keep(&|l| is_actionable(&l.role));
+    // Reason: Calculator lists "Functions" twice — the list row and the
+    // button inside it — and refusing that tie cost the agent a retry by
+    // ref every time (21 Nov). A row and a button of the same name are one
+    // control drawn twice; the button is what a click means. Two rows, or
+    // two buttons, stay a real tie (Calculator's two "Miles" unit lists).
+    if operable.len() == 2 {
+        let roles: Vec<&str> = operable.iter().map(|r| lines[r].role.as_str()).collect();
+        if let [a, b] = roles[..] {
+            match (a, b) {
+                ("ListItem", "Button") => return Pick::One(operable[1]),
+                ("Button", "ListItem") => return Pick::One(operable[0]),
+                _ => {}
+            }
+        }
+    }
     match operable.len() {
         1 => Pick::One(operable[0]),
         0 => Pick::Ambiguous(candidates),
@@ -178,6 +193,24 @@ mod tests {
         m.insert(250, line("Window", "Calculator", true));
         m.insert(251, line("Text", "Calculator", true));
         m
+    }
+
+    #[test]
+    fn a_row_and_the_button_inside_it_mean_the_button() {
+        // Calculator's "Functions": [ListItem] Functions + [Button] Functions.
+        let mut m = BTreeMap::new();
+        m.insert(697, line("ListItem", "Functions", true));
+        m.insert(698, line("Button", "Functions", true));
+        assert_eq!(pick(&m, "Functions", None, false), Pick::One(698));
+    }
+
+    #[test]
+    fn two_rows_of_the_same_name_stay_a_tie() {
+        // Calculator's converter: one "Miles" in each of the two unit lists.
+        let mut m = BTreeMap::new();
+        m.insert(2831, line("ListItem", "Miles", true));
+        m.insert(2859, line("ListItem", "Miles", true));
+        assert_eq!(pick(&m, "Miles", None, false), Pick::Ambiguous(vec![2831, 2859]));
     }
 
     #[test]

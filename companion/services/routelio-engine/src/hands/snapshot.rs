@@ -62,6 +62,8 @@ pub struct Registry {
     /// Which window a ref belongs to, so the model only has to say "e12".
     home: HashMap<u32, isize>,
     next_ref: u32,
+    /// Menus and drop-downs this task opened (see popup.rs `close_left_open`).
+    opened: Vec<(isize, UIElement)>,
 }
 
 /// Read toggle / selection / expansion state for the roles that have one.
@@ -194,6 +196,15 @@ impl Registry {
         let session = self.sessions.get(self.home.get(&r)?)?;
         let el = session.elements.get(&r)?;
         Some((session, el))
+    }
+
+    /// Remember a menu or drop-down this task opened, to close it at the end.
+    pub fn note_opened(&mut self, hwnd: isize, el: UIElement) {
+        self.opened.push((hwnd, el));
+    }
+
+    pub fn take_opened(&mut self) -> Vec<(isize, UIElement)> {
+        std::mem::take(&mut self.opened)
     }
 
     pub fn home_of(&self, r: u32) -> Option<isize> {

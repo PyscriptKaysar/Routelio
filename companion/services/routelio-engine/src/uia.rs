@@ -552,6 +552,26 @@ pub fn capture_window_tree_by_name(
 /// - Preserves focus state and other important attributes by transferring to children
 /// - Preserves ALL actual UI elements and maintains tree expansion
 #[cfg(target_os = "windows")]
+/// A popup's root: it can report no size at all while its content is on
+/// screen.
+///
+/// # Reason
+/// Windows 11 Notepad's open View menu sits under a `[Window] Popup` whose
+/// bounding rectangle is empty, and that reads back as (0,0,1,1) here. The
+/// browser-chrome rule below treated it as a hidden WebView element, skipped
+/// it and deleted it, so the menu — Word wrap and all — never reached the
+/// agent (found 22 Nov). Hidden browser chrome is buttons and groups, not
+/// windows or menus.
+fn is_popup_root(role: &str) -> bool {
+    matches!(role, "Window" | "Menu")
+}
+
+/// Hidden Edge/Chrome UI injected into WebViews: 1×1 at the origin. Not
+/// walked into, to save thousands of calls. Pure.
+fn is_browser_chrome(a: &UIElementAttributes) -> bool {
+    a.bounds == Some((0.0, 0.0, 1.0, 1.0)) && !is_popup_root(&a.role)
+}
+
 fn filter_tree(node: &mut UINode) {
     // First, recursively filter all children
     for child in &mut node.children {
@@ -564,7 +584,7 @@ fn filter_tree(node: &mut UINode) {
     node.children.retain(|child| {
         if let Some(bounds) = child.attributes.bounds {
             // Remove ALL 1x1 elements (browser chrome) even if they have names
-            if bounds == (0.0, 0.0, 1.0, 1.0) {
+            if bounds == (0.0, 0.0, 1.0, 1.0) && !is_popup_root(&child.attributes.role) {
                 return false;
             }
         }
@@ -941,11 +961,7 @@ fn build_tree_from_element(
 
     // Early pruning: Skip descending into [0,0,1,1] browser chrome nodes (capture-time optimization)
     // This avoids thousands of IPC calls for hidden Edge/Chrome UI elements that will be filtered anyway
-    let should_skip_children = if let Some(bounds) = node.attributes.bounds {
-        bounds == (0.0, 0.0, 1.0, 1.0)
-    } else {
-        false
-    };
+    let should_skip_children = is_browser_chrome(&node.attributes);
 
     // Recursively build children using the walker (unless we're pruning browser chrome)
     if depth < max_depth && !should_skip_children {
@@ -1136,4 +1152,41 @@ pub fn capture_foreground_window_tree(_max_depth: Option<usize>) -> Result<UIACa
     Err(UIAError::NotSupported(
         "UIA is only supported on Windows".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attrs(role: &str, bounds: (f64, f64, f64, f64)) -> UIElementAttributes {
+        UIElementAttributes {
+            role: role.into(),
+            name: None,
+            value: None,
+            bounds: Some(bounds),
+            enabled: None,
+            is_focused: None,
+            text: None,
+            description: None,
+            label: None,
+            state: None,
+        }
+    }
+
+    #[test]
+    fn hidden_webview_buttons_are_still_pruned() {
+        assert!(is_browser_chrome(&attrs("Button", (0.0, 0.0, 1.0, 1.0))));
+    }
+
+    #[test]
+    fn a_popup_with_no_size_is_walked() {
+        // Notepad's open View menu hangs off a [Window] Popup with empty bounds.
+        assert!(!is_browser_chrome(&attrs("Window", (0.0, 0.0, 1.0, 1.0))));
+        assert!(!is_browser_chrome(&attrs("Menu", (0.0, 0.0, 1.0, 1.0))));
+    }
+
+    #[test]
+    fn ordinary_elements_are_untouched() {
+        assert!(!is_browser_chrome(&attrs("Button", (10.0, 10.0, 80.0, 30.0))));
+    }
 }

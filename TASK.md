@@ -20,7 +20,7 @@ In one line: **the agent now acts in the background and tells the truth about
 it, and Chat is real.** Clicks and typing go through the engine, don't move
 your mouse or take focus, and every step ends in a verdict you can see.
 
-**Feedback 1–4 (17–21 Nov) are addressed** — sections 10–13 of the run doc.
+**Feedback 1–5 (17–22 Nov) are addressed** — sections 10–14 of the run doc.
 Latest (§13): a live read names the toggles, menus and tabs that can hide
 more, and the agent may look behind them instead of guessing.
 
@@ -94,7 +94,7 @@ which looked correct every time.
 
 | What | When | Plan |
 |---|---|---|
-| **Feedback 2–4**: values entered as values + provenance guard; diagnose before retry; checker judges multi-part requests; look behind toggles/menus/tabs (menu ticks visible to the engine) | Nov 18–21, 2026 | [`docs/fable-run.md`](docs/fable-run.md) §11–13 |
+| **Feedback 2–5**: values entered as values + provenance guard; diagnose before retry; checker judges multi-part requests; look behind toggles/menus/tabs; Notepad's menus readable, no guessed shortcuts | Nov 18–22, 2026 | [`docs/fable-run.md`](docs/fable-run.md) §11–14 |
 | **Feedback 1 — Calculator reliability**: elements by name, sequences in one call, result check, minimised-app fix | Nov 17, 2026 | [`docs/fable-run.md`](docs/fable-run.md) §10 |
 | **Hands in the engine + real Chat** — ref-based, background, verified actions; live action feed; 16 KB memory cap. Unreviewed | Nov 15–16, 2026 | [`docs/fable-run.md`](docs/fable-run.md) (supersedes plans [03](plans/03-live-chat.md) and [04](plans/04-honest-actions.md)) |
 | **Memory timeline** — activity recording + `what_happened` + keyword search over real page content. Replaced an embedding pipeline that was 1000× over budget | Sept 20–22, 2026 | [`plans/05-memory-timeline.md`](plans/05-memory-timeline.md) |
