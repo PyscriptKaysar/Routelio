@@ -72,6 +72,10 @@ pub struct UIElementAttributes {
     /// before acting and lets the diff prove a toggle really flipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// Set only by live snapshots, on editable documents: how the text looks
+    /// ("plain", `bold italic "…"`). See `hands/format.rs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
 }
 
 /// Called once per element during a walk, before filtering. Lets `hands`
@@ -947,6 +951,7 @@ fn build_tree_from_element(
         description,
         label,
         state: None,
+        format: None,
     };
 
     let mut node = UINode {
@@ -1170,6 +1175,7 @@ mod tests {
             description: None,
             label: None,
             state: None,
+            format: None,
         }
     }
 

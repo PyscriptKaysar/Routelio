@@ -14,7 +14,7 @@ use uiautomation::patterns::{
     UIExpandCollapsePattern, UIInvokePattern, UILegacyIAccessiblePattern, UIScrollItemPattern,
     UISelectionItemPattern, UITextPattern, UITogglePattern, UIValuePattern,
 };
-use uiautomation::types::{ExpandCollapseState, ToggleState};
+use uiautomation::types::{ControlType, ExpandCollapseState, TextPatternRangeEndpoint as Endpoint, ToggleState};
 use uiautomation::UIElement;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
@@ -321,6 +321,48 @@ pub fn text_matches(now: &str, expect: &Expect) -> bool {
     }
 }
 
+/// Does this control get real keystrokes even though it offers `SetValue`?
+///
+/// # Reason
+/// `SetValue` writes the text straight into the control, past the app's own
+/// typing. In a document (Notepad, Word, a mail body) that means the app's
+/// Bold/Italic never apply, and an append rewrites the whole text as one
+/// value, wiping the formatting already there (plans/06). A plain `Edit`
+/// field has no formatting to lose, so it keeps the fast background path.
+fn types_through_app(el: &UIElement) -> bool {
+    matches!(el.get_control_type(), Ok(ControlType::Document))
+}
+
+/// The caret sits at the very end of the document with nothing selected.
+fn caret_at_end(el: &UIElement) -> bool {
+    let Ok(p) = el.get_pattern::<UITextPattern>() else {
+        return false;
+    };
+    let (Ok(doc), Ok(selection)) = (p.get_document_range(), p.get_selection()) else {
+        return false;
+    };
+    let [caret] = selection.as_slice() else {
+        return false;
+    };
+    let empty = caret.compare_endpoints(Endpoint::Start, caret, Endpoint::End).map(|c| c == 0).unwrap_or(false);
+    let at_end = caret.compare_endpoints(Endpoint::End, &doc, Endpoint::End).map(|c| c == 0).unwrap_or(false);
+    empty && at_end
+}
+
+/// Which key, if any, to press before typing. Pure.
+///
+/// # Reason
+/// Moving the caret makes an editor pick up the formatting of the text next
+/// to it, which can switch off a Bold the agent just turned on. So when the
+/// caret is already where the text goes, don't move it.
+fn jump_before_typing(replace: bool, caret_at_end: bool) -> Option<&'static str> {
+    match (replace, caret_at_end) {
+        (true, _) => Some("Ctrl+A"),
+        (false, true) => None,
+        (false, false) => Some("Ctrl+End"),
+    }
+}
+
 /// Put text into a control.
 ///
 /// `replace = false` appends to what's there. That is the default on purpose:
@@ -346,28 +388,36 @@ pub fn set_text(
         if p.is_readonly().unwrap_or(false) {
             return Err(Stop::Refused("this field is read-only".to_string()));
         }
-        let value = wanted.clone();
-        match delivered("set value", expect.clone(), guarded(move || p.set_value(&value))) {
-            Ok(d) => return Ok(d),
-            Err(e) => pattern_error = Some(e),
+        if !types_through_app(el) {
+            let value = wanted.clone();
+            match delivered("set value", expect.clone(), guarded(move || p.set_value(&value))) {
+                Ok(d) => return Ok(d),
+                Err(e) => pattern_error = Some(e),
+            }
         }
     }
 
-    // Reason: no value pattern (rich-text documents, terminals, canvases).
-    // Typing for real is the only way in, so borrow the foreground.
+    // Reason: documents, and controls with no value pattern (terminals,
+    // canvases). Typing for real is the way in, so borrow the foreground.
     borrow_foreground(hwnd, loan)?;
-    if el.set_focus().is_err() && pattern_error.is_some() {
-        return Err(Stop::Failed(format!(
-            "could not set the text directly ({}) and could not focus the field to type",
-            pattern_error.unwrap_or_default()
-        )));
+    // Reason: focus only when needed. Re-focusing a document that already
+    // has focus made Notepad re-run its spell-check, and keys typed during
+    // that came out garbled.
+    if !el.has_keyboard_focus().unwrap_or(false) {
+        if el.set_focus().is_err() && pattern_error.is_some() {
+            return Err(Stop::Failed(format!(
+                "could not set the text directly ({}) and could not focus the field to type",
+                pattern_error.unwrap_or_default()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(80));
     }
-    std::thread::sleep(Duration::from_millis(80));
 
-    let jump = if replace { "Ctrl+A" } else { "Ctrl+End" };
-    let combo = super::keys::parse_combo(jump).map_err(Stop::Failed)?;
-    input::send_combo(&combo).map_err(Stop::Failed)?;
-    std::thread::sleep(Duration::from_millis(40));
+    if let Some(jump) = jump_before_typing(replace, caret_at_end(el)) {
+        let combo = super::keys::parse_combo(jump).map_err(Stop::Failed)?;
+        input::send_combo(&combo).map_err(Stop::Failed)?;
+        std::thread::sleep(Duration::from_millis(40));
+    }
     input::send_text(text).map_err(Stop::Failed)?;
 
     Ok(Delivered { method: "typed", foreground: true, pending: false, expect })
@@ -383,6 +433,16 @@ mod tests {
         assert_eq!(click_plan("Button")[0], Step::Invoke);
         assert_eq!(click_plan("CheckBox")[0], Step::Toggle);
         assert_eq!(click_plan("ComboBox")[0], Step::FlipExpand);
+    }
+
+    #[test]
+    fn typing_moves_the_caret_only_when_it_has_to() {
+        // Replacing always selects everything first.
+        assert_eq!(jump_before_typing(true, true), Some("Ctrl+A"));
+        assert_eq!(jump_before_typing(true, false), Some("Ctrl+A"));
+        // Appending: already at the end → don't move (keeps a just-set Bold).
+        assert_eq!(jump_before_typing(false, true), None);
+        assert_eq!(jump_before_typing(false, false), Some("Ctrl+End"));
     }
 
     #[test]

@@ -77,6 +77,7 @@ Port overridable with `ROUTELIO_ENGINE_PORT`.
 | `POST /act` | Act on one ref: `click`, `open`, `right_click`, `select`, `toggle`, `expand`, `collapse`, `set_text`. Returns a verdict and what changed |
 | `POST /keys` | A key combo or text to a window — the only route that needs the foreground |
 | `POST /release` | End of a task: close any menu or drop-down the task opened and left open, and hand back a foreground still on loan |
+| `POST /screenshot` | PNG of one named window (base64, long side ≤ 1280 px), even behind others. **Not used by the agent yet**: kept for apps with no usable tree (plans/06 found vision unreliable for judging formatting) |
 | `GET /windows` | Every open window right now (the stored list is capped at 12) |
 | `GET /desktop` | Foreground window, cursor, user idle time |
 
@@ -89,10 +90,12 @@ Port overridable with `ROUTELIO_ENGINE_PORT`.
 | `enter.rs` | Enter a value as one step: into a named field, else on a keypad (the button for each character, found by name), else by keyboard. The model never spells a value out key by key |
 | `identity.rs` | Keep a ref on the same control when its runtime id changes between walks |
 | `window.rs` | Resolve a spoken window name — and refuse to guess between two. Skips cloaked "ghost" windows of suspended Store apps |
-| `strategy.rs` | How an action is delivered: UIA pattern first, real input last |
+| `strategy.rs` | How an action is delivered: UIA pattern first, real input last. Exception: text into a `Document` is typed for real (see below) |
 | `act.rs` | Act, re-read the window, decide the verdict |
-| `diff.rs` | What changed between two looks |
-| `input.rs`, `keys.rs` | Real keyboard/mouse, and borrowing the foreground politely |
+| `diff.rs` | What changed between two looks. Text a control holds is shown as an escaped string (`"\"3000\""`, `"a\nb"`) |
+| `format.rs` | How an editable document's text looks: a `format` note on `Document` nodes in live reads (`plain`, `bold italic "…"`, `bold "3000"; rest plain`), from UIA TextPattern |
+| `screenshot.rs` | One window as a PNG (`xcap`, works behind other windows) |
+| `input.rs`, `keys.rs` | Real keyboard/mouse, and borrowing the foreground politely. Text is typed one character per `SendInput`, 20 ms apart (bursts came out garbled in a busy app) |
 
 **Pattern-first.** Invoke / Toggle / SelectionItem / ExpandCollapse / Value
 operate a control directly, so the default path uses **no mouse and no focus**
@@ -110,6 +113,19 @@ agent service's result check.
 **Keystrokes borrow the foreground:** the engine brings the window forward,
 sends the keys, and restores focus and cursor straight away.
 
+**Documents are typed into, not set** (plans/06). `SetValue` writes past the
+app's own typing, so in a `Document` (Notepad, Word, a mail body) Bold/Italic
+never applied and an append rewrote the whole text, wiping its formatting.
+`set_text` on a `Document` therefore types real keys; plain `Edit` fields keep
+`SetValue` (background, read back). The caret isn't moved when it's already at
+the end, so a Bold just switched on stays on.
+
+**Formatting is read, not guessed.** Live reads give every editable document
+(`IsReadOnly = false`, so not web pages) a `format` note from TextPattern. It
+says `plain` out loud, so a missing note means "this app doesn't report
+formatting". A screenshot judged by gpt-5.4-mini called plain text bold about
+1 time in 4; TextPattern is exact.
+
 ### 2. Pi Agent service — `companion/services/pi-agent-service/` (Node + TS)
 
 The brain. A Hono HTTP server on **3040** with SSE streaming, running
@@ -121,6 +137,7 @@ The brain. A Hono HTTP server on **3040** with SSE streaming, running
 | `agent.ts` | The agent loop, model config (Responses API, low reasoning), tool registration, history pruning |
 | `run-task.ts` | One request end to end: agent → **result check** → one repair → own up if still wrong. Used by `/chat` and by the e2e tests |
 | `result-check.ts` | After acting: a separate model call compares the outcome the user asked for with a fresh read of the window and the engine's record of what was entered |
+| `task-cost.ts` | What each task cost, split into agent / check / repair / own_up. One `[cost]` line on stderr and one JSON line in `logs/task-costs.jsonl` per task, including tasks that errored |
 | `system-prompt.ts` | The contract between the model and the tools |
 | `ui-events.ts` | Trims agent events to what the Chat view needs (no 40 KB trees per frame) |
 | `embedding-worker.ts` | Background embedder — polls every 10s |
@@ -138,7 +155,7 @@ The brain. A Hono HTTP server on **3040** with SSE streaming, running
 | `search_memory` | Keyword search over past screen activity |
 | `open_application` | Launch an app (via Terminator), or find it if already open; returns its live tree |
 | `click_element` | Click elements by name and enter values (`{ enter }`), **as one ordered sequence**. Background |
-| `type_text` | Set a named field's text (background, read back to confirm); or keystrokes to a window |
+| `type_text` | Put text into a named field (background `SetValue`, read back to confirm) or document (real typing, foreground); or keystrokes to a window |
 | `press_key` | Key combos — `Enter`, `Ctrl+S`. Foreground tier. A Ctrl/Alt/Win shortcut must come from the user or a window (`tools/shortcut-guard.ts`); select-all, copy, undo and find always allowed |
 
 Action tools return the engine's verdict first, then each step as "element →
@@ -169,7 +186,7 @@ an action leaves a menu open, its result says so and to close it with Escape.
 changed something, one more look is taken and a separate model call (medium
 reasoning, never shown the agent's own account) decides whether the outcome
 is what was asked for. It reads the windows that were acted on and the ones
-the agent read during the task (the source of a copy, say). If the request itself says to do it in an app, every operation it names must have been done by the app; a worked-out number typed in fails the check. If it says how, it must be done that way. A mismatch sends
+the agent read during the task (the source of a copy, say). If the request itself says to do it in an app, every operation it names must have been done by the app; a worked-out number typed in fails the check. If it says how, it must be done that way. Only what the evidence shows counts: formatting is confirmed only by a `format` note, and asked-for formatting with no note is "unclear", never "achieved" (a Bold button being on doesn't count). A mismatch sends
 the agent back once — unless it came from a step the engine refused, which a
 retry can't fix; if it is still wrong after a retry, the agent is told to
 stop and say so. The verdict is streamed to the
@@ -256,6 +273,9 @@ literally means "right now". HTTP is 100-300ms.
 | Variable | What for |
 |---|---|
 | `OPENAI_API_KEY` | Chat, the agent loop, and embeddings. Lives in `companion/services/pi-agent-service/.env` |
+| `ROUTELIO_AGENT_THINKING` | Agent reasoning level: `off` / `minimal` / `low` (default) / `medium` / `high`. Billed as output tokens |
+| `ROUTELIO_CHECKER_THINKING` | Result-check reasoning level: `low` / `medium` (default) / `high` |
+| `ROUTELIO_COST_LOG` | Where task costs are written (default `pi-agent-service/logs/task-costs.jsonl`, gitignored) |
 | `ROUTELIO_ENGINE_PORT` | Engine HTTP port (default 3041) |
 | `OCR_API_URL` | Engine OCR endpoint — only relevant if OCR is re-enabled |
 | `ROUTELIO_ENGINE_LOG_DIR` / `ROUTELIO_ENGINE_LOG_LEVEL` | Engine log location and `RUST_LOG` level |

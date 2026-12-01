@@ -23,6 +23,7 @@ not the vision layer.
 | [03 — Live Chat](03-live-chat.md) | **parked** — step 1 built then reverted; the live feed isn't needed yet |
 | [04 — Honest Actions](04-honest-actions.md) | **on hold** — live testing disproved most of it |
 | [05 — Memory Timeline](05-memory-timeline.md) | **written, not started** |
+| [06 — Type through the app, read the formatting](06-see-what-the-tree-cant.md) | ✅ **done** (1 Dec 2026) — documents report formatting; real keystrokes for documents; checker evidence rule |
 
 **Numbers are IDs, not rankings.** A plan gets its number the day it's written,
 in the order work *started*, and it never changes — otherwise every reference to

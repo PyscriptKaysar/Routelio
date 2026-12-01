@@ -12,9 +12,10 @@
  */
 
 import type { Agent, AgentEvent } from "@mariozechner/pi-agent-core";
-import type { Api, Model } from "@mariozechner/pi-ai";
+import type { Api, Model, Usage } from "@mariozechner/pi-ai";
 import { noteObserved, noteRequest } from "./tools/provenance.js";
-import { checkResult, wasBlocked, wasDelivered, type ActionRecord, type ResultCheck } from "./result-check.js";
+import { CHECKER_THINKING, checkResult, wasBlocked, wasDelivered, type ActionRecord, type ResultCheck } from "./result-check.js";
+import { recordTaskCost, TaskCostMeter, type CostPart, type TaskCost } from "./task-cost.js";
 
 /** How many times a failed check may send the agent back to fix things. */
 const MAX_REPAIRS = 1;
@@ -42,6 +43,8 @@ export interface TaskOutcome {
 	/** Every action taken, as the engine recorded it. */
 	actions: ActionRecord[];
 	repairs: number;
+	/** What the task's model calls cost, by part (also written to the cost log). */
+	cost: TaskCost;
 }
 
 /** What the agent is told when the window doesn't show what was asked for. */
@@ -130,7 +133,22 @@ export async function runTask(
 	// would also echo the agent's own values back as "sources".
 	noteRequest(prompt);
 	const consulted: string[] = [];
+
+	// Cost: every model reply is billed to the part of the loop that's running.
+	const meter = new TaskCostMeter();
+	let part: CostPart = "agent";
+	const onCheckUsage = (model: string, usage: Usage) => meter.add("check", model, usage);
+	const historyMessages = agent.state.messages.length;
+	let check: ResultCheck | null = null;
+	let repairs = 0;
+	let error: string | undefined;
+
 	const unsubscribe = agent.subscribe((event: AgentEvent) => {
+		if (event.type === "message_end") {
+			const m = event.message as { role?: string; model?: string; usage?: Usage };
+			if (m.role === "assistant") meter.add(part, m.model ?? "", m.usage);
+			return;
+		}
 		// Windows the agent looked at, so the check can look at them too.
 		if (event.type === "tool_execution_start" && event.toolName === "get_screen_context") {
 			const w = (event.args as { windowFilter?: unknown } | undefined)?.windowFilter;
@@ -152,11 +170,10 @@ export async function runTask(
 		// Reason: nothing was changed, so there is no result to check — and
 		// asking a model "was it done?" about a refusal would only invite it
 		// to try again.
-		if (!actions.some(wasDelivered)) return { check: null, actions, repairs: 0 };
+		if (!actions.some(wasDelivered)) return { check: null, actions, repairs: 0, cost: meter.summary() };
 
 		onCheck?.({ type: "result_check", phase: "checking" });
-		let check = await checkResult(model, apiKey, request, actions, signal, consulted);
-		let repairs = 0;
+		check = await checkResult(model, apiKey, request, actions, signal, consulted, onCheckUsage);
 
 		// Reason: only a definite mismatch sends the agent back. "Unclear" does
 		// not — redoing work on a hunch can double-submit a form. Nor does a
@@ -180,6 +197,7 @@ export async function runTask(
 			// it gets more thinking, without slowing every normal task.
 			const usual = agent.state.thinkingLevel;
 			if (usual !== "off") agent.setThinkingLevel(REPAIR_THINKING);
+			part = "repair";
 			try {
 				await promptOrThrow(agent, repairPrompt(check));
 			} finally {
@@ -195,7 +213,7 @@ export async function runTask(
 			// Reason: the whole record, not just the redo — a repair may fix
 			// only the part that was wrong (re-press Submit) and keep the rest.
 			// The checker counts only the last attempt when one restarts.
-			check = await checkResult(model, apiKey, request, actions, signal, consulted);
+			check = await checkResult(model, apiKey, request, actions, signal, consulted, onCheckUsage);
 		}
 
 		// The verdict goes to the feed first, so it sits above whatever the
@@ -207,10 +225,28 @@ export async function runTask(
 		// told to stop and say so. Skipped when its last word was already an
 		// explanation of why it couldn't — the red verdict row stands with it.
 		if (check.verdict === "not_achieved" && !explained) {
+			part = "own_up";
 			await promptOrThrow(agent, ownUpPrompt(check));
 		}
-		return { check, actions, repairs };
+		return { check, actions, repairs, cost: meter.summary() };
+	} catch (err) {
+		error = err instanceof Error ? err.message : String(err);
+		throw err;
 	} finally {
 		unsubscribe();
+		// Reason: in finally, so a task that errored or was stopped is still
+		// counted — those calls were billed too.
+		await recordTaskCost({
+			at: new Date().toISOString(),
+			request,
+			historyMessages,
+			agentThinking: String(agent.state.thinkingLevel),
+			checkerThinking: CHECKER_THINKING,
+			actions: actions.length,
+			repairs,
+			verdict: check?.verdict ?? null,
+			...(error ? { error } : {}),
+			cost: meter.summary(),
+		});
 	}
 }

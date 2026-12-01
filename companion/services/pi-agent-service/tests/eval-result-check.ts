@@ -19,6 +19,7 @@ import "dotenv/config";
 import { chatModel, requireApiKey } from "../src/agent.js";
 import { judge, type ActionRecord, type Verdict } from "../src/result-check.js";
 import { calcAction, calcWindow, digitsOf, freshCalc } from "./fixtures/calc-sim.js";
+import { formatNodeLine, quoted } from "../src/tools/screen-utils.js";
 
 const RUNS = Number.parseInt(process.env.EVAL_RUNS ?? "3", 10);
 
@@ -147,14 +148,75 @@ const FORM_WINDOW = (status: string, urgent: string) =>
 	[
 		'Window "Routelio Test Form":',
 		"[Window] Routelio Test Form #e1",
-		"  [Edit] Customer name #e3 (value: Yusuf Steel)",
+		'  [Edit] Customer name #e3 (value: "Yusuf Steel")',
 		`  [CheckBox] Urgent #e6 (${urgent})`,
 		`  [Text] ${status} #e19`,
 		"  [Button] Submit #e20",
 		"  [Button] Approve #e21 (disabled)",
 	].join("\n");
 
+/**
+ * A Notepad tab as the checker sees it (founder's checkpoint-1 run, 30 Nov).
+ * Built with the real line formatter so escaping matches what the app shows.
+ * `format` undefined = the app reported no formatting.
+ */
+function notepad(name: string, request: string, typed: string, text: string, format: string | undefined, want: Verdict, toolbarOn = true): Case {
+	const state = toolbarOn ? "checked" : "unchecked";
+	const doc = formatNodeLine({ role: "Document", name: "Text editor", id: "e3", value: text, text, format });
+	return {
+		name,
+		request,
+		actions: [
+			{ label: "Click Add New Tab", status: "ok", summary: "", window: "Notepad", changes: ['+ [TabItem] Untitled. Unmodified. #e82'] },
+			...(toolbarOn
+				? [{ label: "Click Bold (Ctrl+B) · Italic (Ctrl+I)", status: "ok" as const, summary: "", window: "Untitled - Notepad", changes: [] as string[], steps: [{ name: "Bold (Ctrl+B)", status: "ok" as const, effect: "Bold (Ctrl+B) unchecked → checked" }, { name: "Italic (Ctrl+I)", status: "ok" as const, effect: "Italic (Ctrl+I) unchecked → checked" }] }]
+				: []),
+			{ label: `Type ${quoted(typed)} into Text editor`, status: "ok", summary: "Confirmed: the field now holds the text.", window: "Untitled - Notepad", changes: [`~ ${doc}`] },
+		],
+		window: [
+			`Window "*${text.split(/\r?\n|\r/)[0].replace(/[^\w ]/g, "")} - Notepad":`,
+			"[Window] Notepad #e1",
+			`  [Button] Bold (Ctrl+B) #e42 (${state})`,
+			`  [Button] Italic (Ctrl+I) #e43 (${state})`,
+			`  ${doc}`,
+		].join("\n"),
+		want,
+	};
+}
+
+const ASK_BI = "open notepad and in a new tab type quotation : 3000 (make this bold and italic)";
+
 const CASES: Case[] = [
+	// ── Notepad formatting and text (founder checkpoint 1, 30 Nov) ──
+	notepad("bold italic asked, text came out plain (toolbar on)", ASK_BI, "quotation : 3000", "quotation : 3000", "plain", "not_achieved"),
+	notepad("bold italic asked, text is bold italic", ASK_BI, "quotation : 3000", "quotation : 3000", 'bold italic "quotation : 3000"', "achieved"),
+	notepad("bold italic asked, app reports no formatting", ASK_BI, "quotation : 3000", "quotation : 3000", undefined, "unclear"),
+	notepad(
+		"only the number bold italic, and it is",
+		"in a new tab type quotation : 3000 but only the number 3000 should be bold and italic",
+		"3000",
+		"quotation : 3000",
+		'bold italic "3000"; rest plain',
+		"achieved",
+	),
+	notepad(
+		"quoted \"3000\" asked, quotes are in the text (founder false fail)",
+		'in a new tab type "3000" with the quotation marks, bold and italic',
+		'"3000"',
+		'"3000"',
+		'bold italic "\\"3000\\""',
+		"achieved",
+	),
+	notepad(
+		"new line asked, text is on line 2 (\\r line breaks)",
+		"add a new line saying total : 5000 to that tab",
+		"\ntotal : 5000",
+		"quotation : 3000\rtotal : 5000",
+		'bold italic "3000"; rest plain',
+		"achieved",
+		false,
+	),
+
 	// ── Simple sums ──
 	calcCase("128 × 46 entered right", ASK_128, [["Clear", ...D(128), "Multiply by", ...D(46), "Equals"]], "achieved"),
 	calcCase("198 × 45 entered (founder run 2)", ASK_128, [["Clear", ...D(198), "Multiply by", ...D(45), "Equals"]], "not_achieved"),

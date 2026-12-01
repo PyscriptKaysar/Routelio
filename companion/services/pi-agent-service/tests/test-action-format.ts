@@ -116,6 +116,16 @@ function result(over: Partial<ActResult>): ActResult {
 		formatNodeLine({ role: "CheckBox", name: "Urgent", id: "e6", state: "checked" }) === "[CheckBox] Urgent #e6 (checked)",
 	);
 	check(
+		"node line: a document says how its text looks",
+		formatNodeLine({ role: "Document", name: "Text editor", id: "e14", text: "quotation : 3000", format: 'bold italic "quotation : 3000"' }) ===
+			'[Document] Text editor #e14 (text: "quotation : 3000", format: bold italic "quotation : 3000")',
+	);
+	check(
+		"node line: quote marks and line breaks in text are unambiguous",
+		formatNodeLine({ role: "Document", name: "Text editor", id: "e3", text: '"3000"\rtotal : 5000\r' }) ===
+			'[Document] Text editor #e3 (text: "\\"3000\\"\\ntotal : 5000\\n")',
+	);
+	check(
 		"node line: stored trees have no ref",
 		formatNodeLine({ role: "Button", name: "Save" }) === "[Button] Save",
 	);
@@ -132,7 +142,7 @@ function result(over: Partial<ActResult>): ActResult {
 		],
 	};
 	const text = renderTree(raw, 10_000);
-	check("tree: nested with refs", text.includes("  [Edit] Customer name #e2 (value: Yusuf)"), text);
+	check("tree: nested with refs", text.includes('  [Edit] Customer name #e2 (value: "Yusuf")'), text);
 	check("tree: disabled is visible to the model", text.includes("[Button] Approve #e3 (disabled)"), text);
 	check("tree: empty layout nodes are pruned", !text.includes("#e4"), text);
 	check("tree: char cap adds a truncation marker", renderTree(raw, 30).includes("truncated"));

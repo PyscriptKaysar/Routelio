@@ -233,32 +233,38 @@ pub fn send_combo(combo: &KeyCombo) -> Result<(), String> {
     send(&inputs)
 }
 
+/// Gap between typed characters.
+const CHAR_GAP: Duration = Duration::from_millis(20);
+
 /// Type text as Unicode characters (layout-independent). Newlines become Enter.
+///
+/// # Reason
+/// One character per `SendInput`, with a short gap. Sent in bursts, a busy
+/// app (Notepad redrawing spell-check marks) turned " added text" into
+/// " dddd tttt": a Unicode key press carries its character in per-thread
+/// state that the next press overwrites before the app reads it. ~6 ms a
+/// character is still faster than any person types.
 pub fn send_text(text: &str) -> Result<(), String> {
-    // Reason: chunked so a long paste can't overrun the target's input queue.
-    let mut batch: Vec<INPUT> = Vec::new();
     for ch in text.chars() {
+        let mut events: Vec<INPUT> = Vec::new();
         match ch {
-            '\r' => {}
+            '\r' => continue,
             '\n' => {
-                batch.push(key_input(0x0D, false));
-                batch.push(key_input(0x0D, true));
+                events.push(key_input(0x0D, false));
+                events.push(key_input(0x0D, true));
             }
             _ => {
                 let mut units = [0u16; 2];
                 for unit in ch.encode_utf16(&mut units) {
-                    batch.push(unicode_input(*unit, false));
-                    batch.push(unicode_input(*unit, true));
+                    events.push(unicode_input(*unit, false));
+                    events.push(unicode_input(*unit, true));
                 }
             }
         }
-        if batch.len() >= 40 {
-            send(&batch)?;
-            batch.clear();
-            std::thread::sleep(Duration::from_millis(8));
-        }
+        send(&events)?;
+        std::thread::sleep(CHAR_GAP);
     }
-    send(&batch)
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

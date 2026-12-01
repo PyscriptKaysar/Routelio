@@ -5,41 +5,23 @@
 > The detail lives in the plan doc it points at (see [`plans/`](plans/)).
 > The long-term direction lives in [`PLANNING.md`](PLANNING.md).
 
-**Updated:** 16 Nov 2026
+**Updated:** 1 Dec 2026
 
 ---
 
 ## Active
 
-**Nothing in progress — the `exp/fable-free-run` branch is waiting for your
-review.** It was an unsupervised run; nothing on it has been through a
-checkpoint with you. Read [`docs/fable-run.md`](docs/fable-run.md) first: the
-critique, what was built, how it was verified, and what's risky.
+**Merging `exp/fable-free-run` into `main`** (1 Dec 2026). The branch does
+the basic tasks right (plan 06, checkpoint 2). `PLANNING.md` and
+`TECHSTACK.md` updated to match. Pushing to GitHub waits for the founder.
 
-In one line: **the agent now acts in the background and tells the truth about
-it, and Chat is real.** Clicks and typing go through the engine, don't move
-your mouse or take focus, and every step ends in a verdict you can see.
-
-**Feedback 1–5 (17–22 Nov) are addressed** — sections 10–14 of the run doc.
-Latest (§13): a live read names the toggles, menus and tabs that can hide
-more, and the agent may look behind them instead of guessing.
-
-**Feedback 1 (17 Nov)** — section 10 of the run doc: the root
-cause of each Calculator failure, what changed, and the pass rate over
-repeated runs. Elements are now named instead of addressed by ref, a key
-sequence is one call, and the result is checked against what you asked for
-before the feed says "Verified".
-
-To judge it: close the app, `cargo build` in `routelio-engine` (the engine
-changed), then `npm run tauri dev`, wait for "Ready", and ask it to work
-something out in Calculator — including the sums that failed for you.
+Background for the branch: [`docs/fable-run.md`](docs/fable-run.md) (the
+unsupervised run and feedback 1–5).
 
 ## After that — my recommendation, in order
 
-1. **Decide whether to keep the branch.** The engine change is large
-   (`routelio-engine/src/hands/`). If you keep it, `PLANNING.md` and
-   `TECHSTACK.md` need updating — they still describe Terminator as the hands
-   and Phase 3 as needing a virtual desktop, which native apps no longer do.
+1. **Code review of the hands.** Tested by running, never read through.
+   `/code-review high` on the merged code.
 2. **Shadow Mode is now buildable.** A recorded workflow needs replay you can
    verify without stealing the screen; that's what exists now. This is the
    steel-business feature. Needs a plan, and your action-layer problem from
@@ -94,6 +76,8 @@ which looked correct every time.
 
 | What | When | Plan |
 |---|---|---|
+| **Type through the app, read the formatting**: documents report bold/italic/underline/strikethrough from Windows; Notepad-style documents get real keystrokes; text shown as escaped strings; the result check only confirms what it can see. Calculator, Notepad formatting, saving and the test form all right | Nov 30 – Dec 1, 2026 | [`plans/06-see-what-the-tree-cant.md`](plans/06-see-what-the-tree-cant.md) |
+| **Cost per task**: every chat task logs its cost, split into agent / check / repair / own_up, to `logs/task-costs.jsonl`. First step before the action-layer redesign (UFO study: the model judges each step from before/after screenshots) | Nov 30, 2026 | — (small: `task-cost.ts`, `tests/test-task-cost.ts`) |
 | **Feedback 2–5**: values entered as values + provenance guard; diagnose before retry; checker judges multi-part requests; look behind toggles/menus/tabs; Notepad's menus readable, no guessed shortcuts | Nov 18–22, 2026 | [`docs/fable-run.md`](docs/fable-run.md) §11–14 |
 | **Feedback 1 — Calculator reliability**: elements by name, sequences in one call, result check, minimised-app fix | Nov 17, 2026 | [`docs/fable-run.md`](docs/fable-run.md) §10 |
 | **Hands in the engine + real Chat** — ref-based, background, verified actions; live action feed; 16 KB memory cap. Unreviewed | Nov 15–16, 2026 | [`docs/fable-run.md`](docs/fable-run.md) (supersedes plans [03](plans/03-live-chat.md) and [04](plans/04-honest-actions.md)) |

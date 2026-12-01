@@ -20,7 +20,7 @@
  * were acted on, not the agent's account of it.
  */
 
-import { completeSimple, type Api, type Model } from "@mariozechner/pi-ai";
+import { completeSimple, type Api, type Model, type Usage } from "@mariozechner/pi-ai";
 import { snapshot, type ActStatus } from "./tools/engine-client.js";
 import { renderTree } from "./tools/screen-utils.js";
 import type { ActionDetails } from "./tools/action-format.js";
@@ -136,6 +136,9 @@ How to judge:
    - If the user said HOW to do something (use a certain button, mode, menu or order), it must have been done that way.
    - Apps often show only the most recent step in a summary line (a calculator's expression line shows a running total and the last operation, e.g. "5987 − 105="). That alone is not a mismatch.
 4. Use only this evidence. What the assistant said about its own work is not evidence.
+   - Text a control holds is shown as an escaped string: in text: "\\"3000\\"" the quote marks are really in the text; \\n is a line break.
+   - How text looks (bold, italic, underline, strikethrough) is shown only by a document's format note, e.g. format: bold "3000"; rest plain. Clicking Bold or Italic, or those buttons showing as on/checked, is NOT evidence of how the text looks — it only says what the next typing would look like.
+   - Count only what the evidence shows. Formatting the user asked for is confirmed only by a format note on that text. With no format note at all, the formatting cannot be confirmed, so the verdict is "unclear" — never "achieved" — even if everything else is right.
 5. If you cannot tell, the verdict is "unclear".
 
 Reply with one JSON object and nothing else:
@@ -148,7 +151,7 @@ const WINDOW_CHARS = 4_000;
 // Reason: "medium", not "low" — at low the checker did its own arithmetic
 // wrong 1 time in 105 (128 × 46 + 99 = "5,906"), and in the founder's run let
 // 6,336 pass for 33 × 99 − 99 × 2. One call per task, so the cost is small.
-const CHECKER_THINKING = (process.env.ROUTELIO_CHECKER_THINKING ?? "medium") as "low" | "medium" | "high";
+export const CHECKER_THINKING = (process.env.ROUTELIO_CHECKER_THINKING ?? "medium") as "low" | "medium" | "high";
 const MAX_WINDOWS = 3;
 
 /** Read the windows that were acted on, as they are right now. */
@@ -218,6 +221,8 @@ export async function judge(
 	actions: ActionRecord[],
 	windows: string,
 	signal?: AbortSignal,
+	/** Told what the call cost, even when it errored (it may still be billed). */
+	onUsage?: (model: string, usage: Usage) => void,
 ): Promise<ResultCheck> {
 	const reply = await completeSimple(
 		{ ...model, reasoning: true },
@@ -227,6 +232,7 @@ export async function judge(
 		},
 		{ apiKey, maxTokens: 6_000, reasoning: CHECKER_THINKING, signal },
 	);
+	onUsage?.(reply.model, reply.usage);
 	if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the model call failed");
 	const text = reply.content
 		.filter((p): p is { type: "text"; text: string } => p.type === "text")
@@ -244,10 +250,11 @@ export async function checkResult(
 	signal?: AbortSignal,
 	/** Windows the agent read during the task (they may hold the source). */
 	consulted: string[] = [],
+	onUsage?: (model: string, usage: Usage) => void,
 ): Promise<ResultCheck> {
 	try {
 		const windows = await windowsNow(actions, consulted, signal);
-		return await judge(model, apiKey, request, actions, windows, signal);
+		return await judge(model, apiKey, request, actions, windows, signal, onUsage);
 	} catch (err) {
 		if (signal?.aborted) throw err;
 		const why = err instanceof Error ? err.message : String(err);

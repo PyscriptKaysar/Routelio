@@ -25,6 +25,8 @@ export interface UiaNode {
 	is_focused?: boolean;
 	/** "checked", "unchecked", "selected", "expanded", "collapsed" — live only. */
 	state?: string;
+	/** Editable documents, live only: "plain" or `bold italic "…"`. Missing = the app doesn't report formatting. */
+	format?: string;
 	children?: UiaNode[];
 	[key: string]: unknown;
 }
@@ -89,14 +91,28 @@ export function pruneTree(node: UiaNode): UiaNode | null {
  * the element's identity, and `disabled` is spelled out — the old format
  * dropped it, which is how greyed-out buttons got clicked and reported as done.
  */
+/**
+ * What a control holds, as an escaped string: `"\"3000\""`, `"a\nb"`.
+ *
+ * Reason: shown bare, a document holding `"3000"` read as `text: "3000"` and
+ * the model couldn't tell its quote marks from ours; line breaks shown raw
+ * (Notepad uses a lone \r) made a new line look like it never happened.
+ * Both sent the agent to redo work that was right (plans/06, checkpoint 1).
+ * Mirrors the engine's `diff::quoted`.
+ */
+export function quoted(s: string): string {
+	return JSON.stringify(s.replace(/\r\n?/g, "\n"));
+}
+
 export function formatNodeLine(node: UiaNode): string {
 	const role = node.role ?? "unknown";
 	const name = node.name ?? "";
 
 	const notes: string[] = [];
-	if (node.value) notes.push(`value: ${node.value}`);
-	if (node.text && node.text !== name) notes.push(`text: ${node.text}`);
+	if (node.value) notes.push(`value: ${quoted(node.value)}`);
+	if (node.text && node.text !== name) notes.push(`text: ${quoted(node.text)}`);
 	if (node.state) notes.push(node.state);
+	if (node.format) notes.push(`format: ${node.format}`);
 	if (node.enabled === false) notes.push("disabled");
 	if (node.is_focused) notes.push("focused");
 

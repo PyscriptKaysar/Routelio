@@ -23,6 +23,9 @@ pub struct Line {
     pub text: Option<String>,
     pub enabled: bool,
     pub state: Option<String>,
+    /// How a document's text looks (`hands/format.rs`). A change here is how
+    /// "make it bold" shows up as having done something.
+    pub format: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, PartialEq)]
@@ -64,6 +67,7 @@ fn collect(node: &UINode, out: &mut BTreeMap<u32, Line>) {
                 text: a.text.clone(),
                 enabled: a.enabled != Some(false),
                 state: a.state.clone(),
+                format: a.format.clone(),
             },
         );
     }
@@ -74,6 +78,7 @@ fn collect(node: &UINode, out: &mut BTreeMap<u32, Line>) {
 
 const MAX_FIELD_CHARS: usize = 100;
 
+/// Names are labels: one line, clipped.
 fn clip(s: &str) -> String {
     let flat: String = s.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
     if flat.chars().count() <= MAX_FIELD_CHARS {
@@ -81,6 +86,27 @@ fn clip(s: &str) -> String {
     }
     let head: String = flat.chars().take(MAX_FIELD_CHARS).collect();
     format!("{head}…")
+}
+
+/// What a control holds, as an escaped string: `"\"3000\""`, `"a\nb"`.
+///
+/// # Reason
+/// Shown bare, a document holding `"3000"` read as `text: "3000"` and the
+/// model couldn't tell its quote marks from ours; line breaks shown as spaces
+/// made a new line look like it never happened (plans/06, checkpoint 1). Both
+/// misreads sent the agent to redo work that was right.
+pub fn quoted(s: &str) -> String {
+    let s = s.replace("\r\n", "\n").replace('\r', "\n");
+    serde_json::to_string(&s).unwrap_or_else(|_| format!("\"{s}\""))
+}
+
+/// Clip by characters first, so a cut never lands inside an escape.
+fn clip_quoted(s: &str) -> String {
+    if s.chars().count() <= MAX_FIELD_CHARS {
+        return quoted(s);
+    }
+    let head: String = s.chars().take(MAX_FIELD_CHARS).collect();
+    quoted(&format!("{head}…"))
 }
 
 /// One node as the model sees it: `[Button] Save #e12 (disabled)`.
@@ -96,13 +122,16 @@ pub fn describe(r: u32, line: &Line) -> String {
 
     let mut notes: Vec<String> = Vec::new();
     if let Some(v) = line.value.as_deref().filter(|v| !v.is_empty()) {
-        notes.push(format!("value: {}", clip(v)));
+        notes.push(format!("value: {}", clip_quoted(v)));
     }
     if let Some(t) = line.text.as_deref().filter(|t| !t.is_empty() && Some(*t) != line.name.as_deref()) {
-        notes.push(format!("text: {}", clip(t)));
+        notes.push(format!("text: {}", clip_quoted(t)));
     }
     if let Some(st) = &line.state {
         notes.push(st.clone());
+    }
+    if let Some(f) = &line.format {
+        notes.push(format!("format: {f}"));
     }
     if !line.enabled {
         notes.push("disabled".to_string());
@@ -126,10 +155,7 @@ fn around_change(before: &str, after: &str) -> (String, String) {
     let start = common.saturating_sub(20);
     let cut = |v: &[char]| -> String {
         let end = (start + MAX_FIELD_CHARS).min(v.len());
-        let body: String = v[start.min(v.len())..end]
-            .iter()
-            .map(|c| if *c == '\n' || *c == '\r' { ' ' } else { *c })
-            .collect();
+        let body: String = v[start.min(v.len())..end].iter().collect();
         format!(
             "{}{}{}",
             if start > 0 { "…" } else { "" },
@@ -145,7 +171,7 @@ fn field_change(label: &str, before: &Option<String>, after: &Option<String>) ->
         return None;
     }
     let (b, a) = around_change(before.as_deref().unwrap_or(""), after.as_deref().unwrap_or(""));
-    Some(format!("{label} \"{b}\" → \"{a}\""))
+    Some(format!("{label} {} → {}", quoted(&b), quoted(&a)))
 }
 
 /// Compare two flattened snapshots. `cap` bounds each list so one noisy
@@ -168,6 +194,15 @@ pub fn diff(before: &BTreeMap<u32, Line>, after: &BTreeMap<u32, Line>, cap: usiz
                 parts.extend(field_change("name", &old.name, &line.name));
                 parts.extend(field_change("value", &old.value, &line.value));
                 parts.extend(field_change("text", &old.text, &line.text));
+                if old.format != line.format {
+                    // Reason: whole notes, not `around_change` — "plain" →
+                    // "bold \"x\"" must read as a before/after, not a fragment.
+                    parts.push(format!(
+                        "format {} → {}",
+                        old.format.as_deref().unwrap_or("(not reported)"),
+                        line.format.as_deref().unwrap_or("(not reported)")
+                    ));
+                }
                 if old.state != line.state {
                     parts.push(format!(
                         "{} → {}",
@@ -212,6 +247,7 @@ mod tests {
             text: None,
             enabled: true,
             state: None,
+            format: None,
         }
     }
 
@@ -291,6 +327,46 @@ mod tests {
         assert_eq!(describe(4, &l), "[Button] Memory recall #e4 (disabled)");
         let mut e = line("Edit", "File name:");
         e.value = Some("notes.txt".into());
-        assert_eq!(describe(8, &e), "[Edit] File name: #e8 (value: notes.txt)");
+        assert_eq!(describe(8, &e), "[Edit] File name: #e8 (value: \"notes.txt\")");
+    }
+
+    #[test]
+    fn quote_marks_and_line_breaks_in_text_are_unambiguous() {
+        let mut doc = line("Document", "Text editor");
+        doc.text = Some("\"3000\"".into());
+        assert_eq!(describe(3, &doc), r#"[Document] Text editor #e3 (text: "\"3000\"")"#);
+
+        // Notepad separates lines with a lone \r.
+        let mut one = line("Document", "Text editor");
+        one.text = Some("quotation : 3000".into());
+        let mut two = one.clone();
+        two.text = Some("quotation : 3000\rtotal : 5000\r".into());
+        let d = diff(&map(vec![(3, one)]), &map(vec![(3, two)]), 20);
+        assert!(
+            d.changed[0].contains(r#"text "quotation : 3000" → "quotation : 3000\ntotal : 5000\n""#),
+            "{}",
+            d.changed[0]
+        );
+    }
+
+    #[test]
+    fn formatting_shows_and_its_change_is_a_change() {
+        let mut plain = line("Document", "Text editor");
+        plain.text = Some("quotation : 3000".into());
+        plain.format = Some("plain".into());
+        assert_eq!(
+            describe(3, &plain),
+            "[Document] Text editor #e3 (text: \"quotation : 3000\", format: plain)"
+        );
+
+        let mut bold = plain.clone();
+        bold.format = Some("bold italic \"quotation : 3000\"".into());
+        let d = diff(&map(vec![(3, plain)]), &map(vec![(3, bold)]), 20);
+        assert_eq!(d.changed.len(), 1);
+        assert!(
+            d.changed[0].contains("format plain → bold italic \"quotation : 3000\""),
+            "{}",
+            d.changed[0]
+        );
     }
 }

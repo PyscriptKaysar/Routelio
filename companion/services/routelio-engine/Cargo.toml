@@ -10,6 +10,8 @@ xcap = "0.4.1"
 # Image processing
 image = "0.25"
 image-compare = "0.4.1"
+# PNG bytes in JSON for /screenshot (already in the dependency tree)
+base64 = "0.22"
 
 # HTTP client (for RapidOCR)
 reqwest = { version = "0.12", features = ["json"] }

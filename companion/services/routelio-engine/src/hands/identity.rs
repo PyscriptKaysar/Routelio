@@ -165,6 +165,7 @@ mod tests {
                 description: None,
                 label: None,
                 state: None,
+                format: None,
             },
             children,
         }

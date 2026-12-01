@@ -7,6 +7,7 @@
 //! | `POST /do`       | a sequence of actions on one window, by name or ref      |
 //! | `POST /keys`     | key combo or text to a window (borrows the foreground)   |
 //! | `POST /release`  | return a foreground still on loan                        |
+//! | `POST /screenshot` | PNG of a named window (base64), even behind others     |
 //! | `GET  /desktop`  | foreground window, cursor, user idle time                |
 //! | `GET  /windows`  | every open window, right now, front to back              |
 
@@ -178,6 +179,48 @@ async fn release(State(hands): State<Hands>) -> Result<Json<ReleaseResponse>, Fa
         .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
+#[derive(Deserialize)]
+struct ScreenshotRequest {
+    window: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScreenshotResponse {
+    window_name: String,
+    /// Base64 PNG, at most `screenshot::MAX_SIDE` px on its longer side.
+    png: String,
+    width: u32,
+    height: u32,
+    restored: bool,
+    took_ms: u64,
+}
+
+/// A picture of one window (plans/06). Needs no UIA, so it doesn't queue
+/// behind the hands' worker. GDI work runs off the async runtime.
+async fn screenshot(Json(req): Json<ScreenshotRequest>) -> Result<Json<ScreenshotResponse>, Failure> {
+    use base64::Engine as _;
+    use super::screenshot::{capture, ShotError};
+
+    let started = std::time::Instant::now();
+    let shot = tokio::task::spawn_blocking(move || capture(&req.window))
+        .await
+        .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, format!("screenshot task failed: {e}")))?;
+    match shot {
+        Ok(s) => Ok(Json(ScreenshotResponse {
+            window_name: s.title,
+            png: base64::engine::general_purpose::STANDARD.encode(&s.png),
+            width: s.width,
+            height: s.height,
+            restored: s.restored,
+            took_ms: started.elapsed().as_millis() as u64,
+        })),
+        Err(ShotError::NotFound { ambiguous: true, message }) => Err(failure(StatusCode::CONFLICT, message)),
+        Err(ShotError::NotFound { ambiguous: false, message }) => Err(failure(StatusCode::NOT_FOUND, message)),
+        Err(ShotError::Failed(message)) => Err(failure(StatusCode::INTERNAL_SERVER_ERROR, message)),
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DesktopResponse {
@@ -243,6 +286,7 @@ pub fn router(hands: Hands) -> Router {
         .route("/do", post(do_sequence))
         .route("/keys", post(keys))
         .route("/release", post(release))
+        .route("/screenshot", post(screenshot))
         .route("/desktop", get(desktop))
         .route("/windows", get(windows))
         .with_state(hands)

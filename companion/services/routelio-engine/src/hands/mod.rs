@@ -14,12 +14,14 @@
 pub mod act;
 pub mod diff;
 pub mod enter;
+pub mod format;
 pub mod identity;
 pub mod input;
 pub mod keys;
 pub mod popup;
 pub mod routes;
 pub mod resolve;
+pub mod screenshot;
 pub mod sequence;
 pub mod snapshot;
 pub mod strategy;

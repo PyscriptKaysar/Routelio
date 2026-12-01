@@ -165,6 +165,9 @@ impl Walk<'_> {
         });
         node.id = Some(format!("e{r}"));
         node.attributes.state = read_state(el, &node.attributes.role);
+        if node.attributes.role == "Document" {
+            node.attributes.format = super::format::read(el);
+        }
         self.elements.insert(r, el.clone());
         if let Some(k) = key {
             self.by_runtime.insert(k, r);

@@ -142,7 +142,7 @@ mod tests {
     use super::*;
 
     fn line(role: &str, name: &str, enabled: bool) -> Line {
-        Line { role: role.into(), name: Some(name.into()), value: None, text: None, enabled, state: None }
+        Line { role: role.into(), name: Some(name.into()), value: None, text: None, enabled, state: None, format: None }
     }
 
     fn calculator() -> BTreeMap<u32, Line> {
