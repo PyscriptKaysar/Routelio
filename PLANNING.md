@@ -3,7 +3,7 @@
 The product in four phases. What Routelio must become, in the order it gets
 built. Written against the stack we actually use: **Tauri (Svelte) + a Rust
 capture engine + a Node.js Pi Agent service**, with **sqlite-vec** for semantic
-memory and **`@mediar-ai/terminator`** for desktop actions.
+memory and **the engine's own "hands"** (Rust, UIA) for desktop actions.
 
 This is the long view. What we're building *right now* is in [`TASK.md`](TASK.md),
 and each piece of work gets its own doc in [`plans/`](plans/).
@@ -12,7 +12,7 @@ and each piece of work gets its own doc in [`plans/`](plans/).
 |---|---|---|
 | **1 — The Engine** | The robot: see, speak, click | mostly done — voice not started |
 | **2 — The Skills** | Shadow Mode: watch once, repeat forever | not started |
-| **3 — The Multi-Tasker** | Background work that doesn't steal your mouse | not started |
+| **3 — The Multi-Tasker** | Background work that doesn't steal your mouse | partly — most native-app actions already run in the background |
 | **4 — The Brain** | Memory and teaching | memory partly done |
 
 ---
@@ -37,13 +37,20 @@ on what it sees. No background jobs, no shadow mode — just the core loop.
 
 ## Hands — act on the screen ✅
 
-- **`@mediar-ai/terminator`** (Node SDK, UIA-based) drives the desktop.
-- Tools: `open_application`, `click_element`, `type_text`, `press_key` —
-  see [`plans/01-action-layer.md`](plans/01-action-layer.md).
-- **Element resolution:** the agent reads the UIA tree, finds the element by
-  name/role, and Terminator invokes the UIA pattern, falling back to coordinates.
-- **Still to come:** reliability. Verify-after-action, disabled-button handling,
-  activate-before-act. The Calculator smoke test stumbled on all three.
+- **The engine's hands** (`routelio-engine/src/hands/`, port 3041) act through
+  UIA: each element gets a ref, each action is checked afterwards and gets an
+  honest verdict (ok / unconfirmed / no_change / refused / failed). Most
+  actions run in the background; real keys and typing into documents borrow
+  the foreground briefly and hand it back. See
+  [`docs/fable-run.md`](docs/fable-run.md) and
+  [`plans/06-see-what-the-tree-cant.md`](plans/06-see-what-the-tree-cant.md).
+- Tools: `open_application` (the one job left on `@mediar-ai/terminator`),
+  `click_element`, `type_text`, `press_key`.
+- **Result check:** after a task, a second model judges whether what was asked
+  actually happened, from the evidence only. Formatting is read from Windows,
+  not guessed.
+- **Proven on:** Calculator, Notepad (incl. bold/italic and saving), a WinForms
+  test form. **Not yet:** Word, browsers, the steel business's own apps.
 
 ## Voice — talk instead of typing ⬜
 
@@ -120,13 +127,16 @@ able to peek at what it's doing or they won't trust it.
 
 ## Desktop apps in the background
 
-Genuinely hard on Windows without a VM. Two approaches, in order of preference:
+**Mostly solved already (Nov 2026).** The hands click, enter values and read
+results through UIA, without touching the mouse or needing the window in
+front. No virtual desktop needed for that.
 
-1. **Virtual desktop:** move the target app to a second Windows desktop and work
-   there.
-2. **The take-turns protocol:** if it can't be hidden, then the moment you touch
-   the mouse the agent pauses instantly, and resumes when you've been idle a few
-   seconds. Not as good, but it never fights you for the cursor.
+What's left is the steps that need real keys (shortcuts, typing into
+documents), which borrow the foreground for about a second. For those:
+
+- **The take-turns protocol:** the moment you touch the mouse or keyboard the
+  agent pauses, and resumes when you've been idle a few seconds.
+- **Virtual desktop** only if take-turns isn't enough.
 
 ## The job runner
 

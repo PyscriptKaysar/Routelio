@@ -82,18 +82,18 @@ the reason why we are combining models/making them work together is to make it w
 - **Role:** Reliable web automation + headless background browser tasks (doesn’t steal your real cursor).
 - **Verification:** screenshot/DOM checks after steps.
 
-**Desktop Control (Primary Method):** `@mediar-ai/terminator` (Terminator Node SDK) — UIA-based
+**Desktop Control (Primary Method):** the engine's own hands — Rust, `uiautomation` crate, in `routelio-engine/src/hands/`
 
-- **Status (Sept 2026):** Wired and working. The agent's `click_element` / `type_text` / `press_key` / `open_application` tools call the Terminator SDK from `pi-agent-service`. *(This replaced the originally-planned nut.js approach.)*
-- **Role:** Windows desktop automation via a NAPI-RS native module. Selector-based element location (`name:Save`, `role:Button`) plus actions (`click`, `typeText`, `pressKey`, `invoke`, `selectOption`).
-- **Method:** Reads the Windows UI Automation tree for exact element locations/properties, then invokes UIA patterns (InvokePattern, etc.) with a coordinate fallback.
-- **Why Primary:** 100x faster than vision, high accuracy for text/buttons, big cost reduction vs. screenshot analysis.
-- **Note:** Terminator is **Windows-only**; cross-platform desktop control is future work.
+- **Status (Dec 2026):** Wired and working. `click_element` / `type_text` / `press_key` call the engine over HTTP (port 3041). *(Replaced Terminator for acting in Nov 2026; Terminator replaced the originally-planned nut.js.)*
+- **Method:** Reads the UIA tree, gives elements refs, acts through UIA patterns (Invoke, Toggle, Value, …) in the background where it can, and uses real keys (`SendInput`) where it must — documents, shortcuts. Every action is read back and gets a verdict. Documents also report their formatting (TextPattern).
+- **Why Primary:** 100x faster than vision, exact for text/buttons/formatting, far cheaper than screenshot analysis, and works without stealing the mouse.
+- **`@mediar-ai/terminator`:** still used for one job, launching apps (`open_application`).
+- **Note:** Windows-only; cross-platform desktop control is future work.
 
 **Desktop Fallback (When Accessibility Unavailable):** Vision-based Computer-Use
 
 - **Role:** For legacy/custom apps without accessibility labels, use screenshots + vision model + coordinate clicks/typing.
-- **Implementation:** Grid grounding + coordinate-based clicks/typing (Terminator falls back to coordinates when UIA patterns aren't available).
+- **Implementation:** not built. The engine can already capture a window (`POST /screenshot`, plan 06) but nothing uses it yet. Note from plan 06: gpt-5.4-mini judged bold vs plain wrong ~1 in 4 from screenshots, so vision is a fallback for apps with no tree, not a checker.
 
 **Shadow Mode (“Teach Once → Repeat”):**
 
