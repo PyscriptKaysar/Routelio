@@ -2,7 +2,7 @@
 
 The product in four phases. What Routelio must become, in the order it gets
 built. Written against the stack we actually use: **Tauri (Svelte) + a Rust
-capture engine + a Node.js Pi Agent service**, with **sqlite-vec** for semantic
+capture engine + a Node.js Pi Agent service**, with a **SQLite timeline** for
 memory and **the engine's own "hands"** (Rust, UIA) for desktop actions.
 
 This is the long view. What we're building *right now* is in [`TASK.md`](TASK.md),
@@ -152,9 +152,12 @@ you learn instead of doing your thinking for you.
 
 ## Memory ✅ (partly)
 
-- **Built:** semantic memory over screen captures — UIA trees chunked, embedded
-  (`text-embedding-3-small`) into sqlite-vec, searched as a hybrid of vector and
-  keyword (BM25). That's the `search_memory` tool.
+- **Built:** a timeline of what was on screen, as sessions with start and end
+  times. `search_memory` searches it by keyword; `what_happened` reads it by
+  time. It matches words, not meaning. (Embedding raw captures was built first
+  and dropped: ~$50/month per user. See plans 05 and 08.)
+- **Next for memory:** Tier 2 — periodic summaries, then semantic search over
+  those (`docs/design/memory-layer.md`).
 - **Still to come:** remembering *you* rather than your screen — preferences,
   projects, how you usually work. And **project zones**, so study memory and work
   memory don't bleed into each other.

@@ -14,12 +14,12 @@
 
 - **Role:** Command/control + streaming status updates.
 
-**Data:** SQLite (raw capture/logs) + sqlite-vec (semantic memory index)
-- **Role:** SQLite is the raw log; sqlite-vec (vec0 tables inside the same SQLite DB) is the searchable brain. *(LanceDB was evaluated and dropped in Feb 2026 in favor of sqlite-vec.)*
+**Data:** SQLite (one file, WAL) — the engine's captures plus the timeline
+- **Role:** the engine writes raw captures; the agent service turns them into a timeline searched with FTS5 (keyword, BM25). *(sqlite-vec was used for embeddings until Dec 2026 — removed with the unused pipeline, plans/08. LanceDB was evaluated and dropped in Feb 2026.)*
 
-**OCR:** RapidOCR (ONNX Runtime) via local FastAPI service — *currently dormant; the engine runs UIA-tree-first and OCR is kept for re-enable.*
+**OCR:** none. When we need it, Windows' built-in OCR (no Python sidecar). RapidOCR was removed in Dec 2026 (plans/07).
 
-**Embeddings:** OpenAI `text-embedding-3-small` (current)
+**Embeddings:** none today. Tier 2 memory will embed summaries (OpenAI or local — not decided).
 
 
 **Skills Storage:** Skill Packs on filesystem + SQLite index

@@ -265,6 +265,33 @@ Follow-ups, not done:
 - Saving to `.txt` drops the formatting (Notepad asks; the agent picked
   plain text). Correct for a `.txt`.
 
+## Known issues from code review (2 Dec 2026, not fixed)
+
+Found by reading the code (`/code-review high` on `hands/`), not seen in
+use. The founder chose to fix them only when they show up.
+
+1. **Typing doesn't stop if the user clicks into another window.** The rest
+   of the text, Enter included, goes there (`input.rs` `send_text`). Fix:
+   check every few characters that the borrowed window is still in front.
+2. **If focusing the document fails, it types anyway**, into whatever has
+   focus (`strategy.rs` `set_text`; the check needs `pattern_error`, which
+   documents never set).
+3. **Text over ~1,000 characters passes the agent's 30 s wait**
+   (`engine-client.ts` `ACT_TIMEOUT_MS`); the agent retries and the text is
+   typed twice. Fix: scale the wait with text length.
+4. **Replacing a document with empty text doesn't clear it** (Ctrl+A, then
+   nothing typed). Fix: press Delete.
+5. **The format note can glue words**: bold "Total", plain space, bold
+   "3000" → `bold "Total3000"` (`format.rs` `describe` drops whitespace runs
+   before merging).
+6. **A lone `\r` is dropped when typing** (old bug, `input.rs`): Notepad's
+   line breaks are lone `\r`.
+
+Smaller: the format read runs on every look (judge on Word); the "…" from
+clipping sits inside the quotes; a change whose two sides look the same
+after escaping is still listed; exactly 60 runs reads as "longer than read".
+Also the `send_text` comment says ~6 ms a character; it's 20 ms.
+
 ## Open questions
 
 1. ~~**Does Notepad keep a Bold that was switched on before typing

@@ -51,18 +51,17 @@
 
 ## Build gotchas (don't lose your changes)
 Two separate Rust builds — `cargo build` in one does NOTHING for the other:
-- **Engine** (`companion/services/routelio-engine/` — main.rs, capture.rs, uia.rs, db.rs, ocr.rs,
+- **Engine** (`companion/services/routelio-engine/` — main.rs, capture.rs, uia.rs, db.rs, http.rs,
   and `hands/` — everything that clicks, types and verifies):
   run `cargo build` HERE, then restart the engine in-app (watch OFF/ON) so it re-spawns.
   The app now starts the engine itself, so the exe is locked while the app is open —
   close the app (or turn Watch off) before building, or the build fails with "Access is denied".
   The app loads `target/debug/routelio-engine.exe` FIRST (before release), so use plain
   `cargo build` (debug) in dev — a `--release` build is IGNORED if a stale debug exe exists.
-- **Tauri app backend** (`companion/apps/desktop-svelte/src-tauri/` — lib.rs, chat.rs, pi_agent.rs):
+- **Tauri app backend** (`companion/apps/desktop-svelte/src-tauri/` — lib.rs, pi_agent.rs):
   rebuilt automatically by `npm run tauri dev`.
 - **Agent** (`companion/services/pi-agent-service/`, TypeScript): NO build — runs via tsx;
-  just Stop/Start Agent in the UI.
-- NEVER build in `companion/services/engine/` (unused screenpipe tree — does nothing for the app).
+  close the app and run `npm run tauri dev` again (that starts a fresh agent).
 
 ## Output format (follow only when necessary)
 ### What I did

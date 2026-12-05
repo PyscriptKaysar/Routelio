@@ -3,11 +3,10 @@
  *
  * Reason: Spawns Node.js subprocess and communicates via HTTP instead of
  * stdin/stdout JSON-RPC. HTTP solves the Windows pipe issues (stdin closing
- * immediately) and enables SSE streaming. Matches the RapidOCR sidecar
- * pattern already used in this codebase.
+ * immediately) and enables SSE streaming.
  */
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -297,117 +296,10 @@ pub fn agent_start(state: tauri::State<'_, AgentState>, app: tauri::AppHandle) -
     }
 }
 
-#[tauri::command]
-pub fn agent_stop(state: tauri::State<'_, AgentState>) -> AgentStatus {
-    let mut runtime = state.0.lock().expect("agent status lock");
-    if let Some(mut child) = runtime.child.take() {
-        graceful_shutdown(runtime.port, &mut child);
-    }
-    runtime.port = None;
-    runtime.status.state = "idle".to_string();
-    runtime.status.port = None;
-    runtime.status.last_update = now_ms();
-    runtime.status.error = None;
-    runtime.status.clone()
-}
-
-#[derive(Deserialize)]
-struct AgentChatSseEvent {
-    message: Option<serde_json::Value>,
-    #[serde(rename = "conversationId")]
-    conversation_id: Option<String>,
-    error: Option<String>,
-}
-
-#[tauri::command]
-pub async fn agent_chat(
-    state: tauri::State<'_, AgentState>,
-    message: String,
-    conversation_id: Option<String>,
-) -> Result<serde_json::Value, String> {
-    let port = {
-        let mut runtime = state.0.lock().expect("agent status lock");
-        refresh_agent_status(&mut runtime);
-
-        if runtime.status.state != "running" {
-            return Err("Pi Agent is not running. Start the agent first.".to_string());
-        }
-
-        runtime.port.ok_or("Agent port not available")?
-    };
-
-    let url = format!("http://127.0.0.1:{port}/chat");
-    let client = reqwest::Client::new();
-
-    // Reason: POST to the agent HTTP server. It returns SSE events.
-    // We read events until we get "done" or "error".
-    let response = client
-        .post(&url)
-        .json(&serde_json::json!({
-            "message": message,
-            "conversationId": conversation_id.unwrap_or_else(|| "default".to_string())
-        }))
-        .timeout(std::time::Duration::from_secs(120))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to reach pi-agent: {e}"))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Agent returned {status}: {body}"));
-    }
-
-    // Reason: Parse SSE stream. Each line is either "event: ...", "data: ...",
-    // or empty (event boundary). We collect until we see event "done" or "error".
-    let body = response.text().await.map_err(|e| format!("Failed to read response: {e}"))?;
-
-    let mut last_data = String::new();
-    let mut last_event = String::new();
-
-    for line in body.lines() {
-        if let Some(event_type) = line.strip_prefix("event: ") {
-            last_event = event_type.trim().to_string();
-        } else if let Some(data) = line.strip_prefix("data: ") {
-            last_data = data.trim().to_string();
-        } else if line.is_empty() && !last_data.is_empty() {
-            // Event boundary
-            if last_event == "done" {
-                let parsed: AgentChatSseEvent = serde_json::from_str(&last_data)
-                    .map_err(|e| format!("Failed to parse done event: {e}"))?;
-
-                return parsed
-                    .message
-                    .ok_or_else(|| "No message in response".to_string());
-            } else if last_event == "error" {
-                let parsed: AgentChatSseEvent = serde_json::from_str(&last_data)
-                    .map_err(|e| format!("Failed to parse error event: {e}"))?;
-
-                return Err(parsed.error.unwrap_or_else(|| "Unknown agent error".to_string()));
-            }
-            // agent_event — skip for now, could forward as Tauri events later
-            last_data.clear();
-            last_event.clear();
-        }
-    }
-
-    // Reason: If we reach here, the stream ended without a "done" event.
-    // Try to parse whatever we have as the final data.
-    if !last_data.is_empty() && last_event == "done" {
-        let parsed: AgentChatSseEvent = serde_json::from_str(&last_data)
-            .map_err(|e| format!("Failed to parse final event: {e}"))?;
-        return parsed
-            .message
-            .ok_or_else(|| "No message in response".to_string());
-    }
-
-    Err("Agent stream ended without a response".to_string())
-}
-
 /// Send a graceful shutdown request to the agent HTTP server before killing.
 /// Reason: child.kill() alone doesn't reliably release port 3040 on Windows.
 /// The HTTP endpoint triggers process.exit() inside Node, which closes the
-/// server and stops the embedding worker cleanly.
+/// server and stops the timeline worker cleanly.
 pub fn graceful_shutdown(port: Option<u16>, child: &mut Child) {
     if let Some(p) = port {
         // Reason: Use a blocking HTTP client with a short timeout.

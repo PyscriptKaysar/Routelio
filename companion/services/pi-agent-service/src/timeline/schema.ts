@@ -16,6 +16,13 @@ import type Database from "better-sqlite3";
 
 export function initTimelineSchema(db: Database.Database): void {
 	db.exec(`
+		-- Reason: the worker's checkpoint (last_timeline_uia_id) lives here.
+		-- Created by the old embedding schema until plans/08 removed it.
+		CREATE TABLE IF NOT EXISTS meta (
+			key   TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		);
+
 		CREATE TABLE IF NOT EXISTS timeline (
 			id            INTEGER PRIMARY KEY AUTOINCREMENT,
 			started_at    DATETIME NOT NULL,

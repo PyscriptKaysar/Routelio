@@ -93,7 +93,7 @@ const STALE_THRESHOLD_MS = 30_000;
 
 /**
  * Get the latest screen context from the database.
- * Queries the UIA tree (and optionally OCR text) without triggering new captures.
+ * Queries the UIA tree without triggering new captures.
  */
 export const getScreenContext: AgentTool<typeof GetScreenContextParams, ScreenContextDetails> = {
 	name: "get_screen_context",

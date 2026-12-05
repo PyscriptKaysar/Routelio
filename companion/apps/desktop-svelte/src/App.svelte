@@ -7,7 +7,6 @@
   import Hub from './components/views/Hub.svelte';
   import Chat from './components/views/Chat.svelte';
   import Brain from './components/views/Brain.svelte';
-  import Widget from './components/views/Widget.svelte';
   import Rewind from './components/views/Rewind.svelte';
   import Settings from './components/views/Settings.svelte';
   import { clsx } from 'clsx';
@@ -27,7 +26,7 @@
 
   // Navigation handlers
   function handleNavigate(
-    view: 'hub' | 'chat' | 'brain' | 'widget' | 'rewind' | 'settings',
+    view: 'hub' | 'chat' | 'brain' | 'rewind' | 'settings',
     tab?: string
   ) {
     if (tab) {
@@ -92,8 +91,6 @@
         <Brain {isDarkMode} />
       {:else if $currentView === 'rewind'}
         <Rewind {isDarkMode} />
-      {:else if $currentView === 'widget'}
-        <Widget {isDarkMode} />
       {:else if $currentView === 'settings'}
         <Settings {isDarkMode} initialTab={activeSettingsTab} />
       {/if}

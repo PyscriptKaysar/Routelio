@@ -10,8 +10,6 @@ import "dotenv/config";
 import { initAgent } from "./agent.js";
 import { startServer } from "./server.js";
 import { getWritableDb } from "./db.js";
-import { initEmbeddingSchema } from "./schema.js";
-import { startEmbeddingWorker, stopEmbeddingWorker } from "./embedding-worker.js";
 import { initTimelineSchema } from "./timeline/schema.js";
 import { startTimelineWorker, stopTimelineWorker } from "./timeline/worker.js";
 
@@ -63,22 +61,9 @@ try {
 	process.exit(1);
 }
 
-// Reason: Initialize embedding tables on startup. Uses getWritableDb()
-// which loads sqlite-vec extension. Safe to call every startup (IF NOT EXISTS).
-try {
-	const db = getWritableDb();
-	initEmbeddingSchema(db);
-	db.close();
-	console.error("[pi-agent-service] Embedding schema ready.");
-} catch (error) {
-	// Reason: Don't crash the agent if embedding schema fails — core tools still work.
-	// Semantic search will just fall back to keyword-only or return empty results.
-	console.error("[pi-agent-service] Warning: Failed to init embedding schema:", error);
-}
-
-// Reason: The timeline is the memory layer that actually runs — raw text,
-// FTS5, no embeddings. See docs/design/memory-layer.md. Its schema is separate
-// from the embedding schema so a failure in one can't take out the other.
+// Reason: The timeline is the memory layer — raw text, FTS5, no embeddings.
+// See docs/design/memory-layer.md. A failure here must not stop the agent:
+// live reads and actions don't depend on memory.
 try {
 	const tdb = getWritableDb();
 	try {
@@ -92,15 +77,10 @@ try {
 	console.error("[pi-agent-service] Warning: Failed to init timeline:", error);
 }
 
-// Reason: Start background embedding worker after schema is ready.
-// Off by default — see embedding-worker.ts.
-startEmbeddingWorker();
-
-// Reason: Ensure embedding worker stops on any exit path.
+// Reason: Ensure the timeline worker stops on any exit path.
 // process.on("exit") fires for process.exit(), SIGTERM, SIGINT, etc.
 // This is the single point of cleanup — no duplicate signal handlers needed.
 process.on("exit", () => {
-	stopEmbeddingWorker();
 	stopTimelineWorker();
 });
 

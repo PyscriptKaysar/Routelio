@@ -3,8 +3,8 @@
   import SettingsMenu from './SettingsMenu.svelte';
   import { clsx } from 'clsx';
   
-  export let currentView: 'hub' | 'chat' | 'brain' | 'widget' | 'rewind' | 'settings';
-  export let onNavigate: (view: 'hub' | 'chat' | 'brain' | 'widget' | 'rewind' | 'settings', tab?: string) => void;
+  export let currentView: 'hub' | 'chat' | 'brain' | 'rewind' | 'settings';
+  export let onNavigate: (view: 'hub' | 'chat' | 'brain' | 'rewind' | 'settings', tab?: string) => void;
   export let isDarkMode: boolean;
   export let onToggleTheme: () => void;
   

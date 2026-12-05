@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { Bolt, User, CreditCard, HelpCircle, Bug, LogOut, ExternalLink, Globe, Shield, Keyboard, Settings, Sparkles } from 'lucide-svelte';
+  import { Bolt, User, CreditCard, HelpCircle, Bug, LogOut, ExternalLink, Globe, Shield, Keyboard, Settings } from 'lucide-svelte';
   import { clsx } from 'clsx';
   import { onMount } from 'svelte';
   
   const { isDarkMode, onNavigate } = $props<{
     isDarkMode: boolean;
-    onNavigate: (view: 'hub' | 'chat' | 'brain' | 'widget' | 'rewind' | 'settings', tab?: string) => void;
+    onNavigate: (view: 'hub' | 'chat' | 'brain' | 'rewind' | 'settings', tab?: string) => void;
   }>();
   
   let isOpen = $state(false);
@@ -47,7 +47,6 @@
         { icon: Globe, label: 'Language', action: () => onNavigate('settings', 'general'), isExternal: false },
         { icon: Keyboard, label: 'Shortcuts', action: () => onNavigate('settings', 'general'), isExternal: false },
         { icon: Shield, label: 'Privacy', action: () => onNavigate('settings', 'advanced'), isExternal: false },
-        { icon: Sparkles, label: 'LLM Test', action: () => onNavigate('widget'), isExternal: false },
       ]
     },
     {

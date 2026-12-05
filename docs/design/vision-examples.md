@@ -91,7 +91,7 @@ on the exam.
 | Knowing when *not* to speak | ❌ **not built** | No "decide to speak" logic exists |
 | Answering about the current slide | ⚠️ **partly** | Works for app UI, not for a video frame |
 | Timestamps | ✅ **yes** | We already store capture times |
-| Remembering until tomorrow | ✅ **yes** | Memory layer exists (sqlite-vec) |
+| Remembering until tomorrow | ✅ **yes** | The timeline (SQLite) keeps it |
 
 ### What this scenario teaches us
 
@@ -262,7 +262,7 @@ ten minutes then switched to email.
 | Piece | Status | Note |
 |---|---|---|
 | Knowing which apps/windows were open Friday | ✅ **yes** | `frame_context` stores this |
-| Searching past screens by description | ✅ **yes** | `search_memory` — hybrid semantic search |
+| Searching past screens by description | ⚠️ **partly** | `search_memory` matches words, not meaning — semantic search comes with Tier 2 |
 | Remembering across days | ✅ **yes** | It's all in SQLite |
 | Summarising "what you were working on" | ❌ **not built** | We store raw trees. No summaries over time |
 | Understanding she was *blocked* | ❌ **not built** | Needs intent, not content |

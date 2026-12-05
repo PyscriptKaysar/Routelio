@@ -2,10 +2,9 @@
  * Talks to the Pi Agent service over HTTP, reading its event stream as it
  * happens.
  *
- * Reason: the Tauri command `agent_chat` buffers the whole response and
- * returns only the final message, so nothing can be shown while the agent
- * works. The Chat view connects to the service directly instead; the command
- * (and the dev panel that uses it) is left exactly as it was.
+ * Reason: going through a Tauri command would buffer the whole response and
+ * return only the final message, so nothing could be shown while the agent
+ * works. The Chat view connects to the service directly instead.
  */
 
 import { createSseParser } from './sse';

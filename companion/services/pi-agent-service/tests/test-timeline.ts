@@ -24,6 +24,7 @@ import {
 } from "../src/timeline/extract.js";
 import { stripBoilerplate } from "../src/timeline/boilerplate.js";
 import { initTimelineSchema } from "../src/timeline/schema.js";
+import { readCheckpoint, writeCheckpoint } from "../src/timeline/worker.js";
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = "") {
@@ -150,6 +151,23 @@ try {
 		)
 		.get("body") as { window: string } | undefined;
 	check("FTS index finds the row", hit?.window === "Docs");
+
+	// ── Checkpoint on a fresh database ─────────────────────────────
+	// Reason: the worker's progress lives in `meta`. That table used to be
+	// created by the embedding schema (removed in plans/08); the timeline
+	// schema must create it itself, or a new database breaks memory.
+	let fresh = -1;
+	let roundTrip = -1;
+	let error = "";
+	try {
+		fresh = readCheckpoint(db);
+		writeCheckpoint(db, 179);
+		roundTrip = readCheckpoint(db);
+	} catch (err) {
+		error = err instanceof Error ? err.message : String(err);
+	}
+	check("fresh database: checkpoint starts at 0", !error && fresh === 0, error);
+	check("checkpoint survives a write and read back", !error && roundTrip === 179, error || String(roundTrip));
 } finally {
 	db.close();
 	fs.rmSync(tmp, { force: true });

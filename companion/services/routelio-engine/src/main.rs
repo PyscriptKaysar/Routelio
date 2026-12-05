@@ -6,11 +6,9 @@ use tracing::{debug, error, info, warn};
 
 mod capture;
 mod db;
-mod frame_diff;
 #[cfg(target_os = "windows")]
 mod hands;
 mod http;
-mod ocr;
 mod uia;  // Filtered version (Phase 1)
 
 #[derive(Parser, Debug)]
@@ -25,37 +23,9 @@ struct Cli {
     #[arg(long, default_value = "3030")]
     port: String,
 
-    /// OCR engine type (unused, accepted for compatibility)
-    #[arg(long)]
-    ocr_engine: Option<String>,
-
-    /// VAD engine (unused, accepted for compatibility)
-    #[arg(long)]
-    vad_engine: Option<String>,
-
-    /// VAD sensitivity (unused, accepted for compatibility)
-    #[arg(long)]
-    vad_sensitivity: Option<String>,
-
-    /// Disable audio (unused, accepted for compatibility)
-    #[arg(long)]
-    disable_audio: bool,
-
     /// Check database contents
     #[arg(long)]
     check_db: bool,
-
-    /// Enable frame diff gate before OCR
-    #[arg(long, action = clap::ArgAction::Set, default_value_t = true)]
-    frame_diff_enabled: bool,
-
-    /// Minimum frame-diff score to trigger OCR (higher = stricter)
-    #[arg(long, default_value_t = 0.003)]
-    frame_diff_threshold: f64,
-
-    /// Force OCR after N skipped frames (0 disables force interval)
-    #[arg(long, default_value_t = 8)]
-    force_ocr_every_frames: u32,
 }
 
 #[tokio::main]
@@ -71,7 +41,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Reason: without this the process is DPI-unaware and Windows hands it
     // scaled coordinates, so a mouse click computed from UIA bounds lands in
-    // the wrong place at 125%/150% display scaling (smoke-test issue #9).
+    // the wrong place at 125%/150% display scaling.
     #[cfg(target_os = "windows")]
     unsafe {
         use windows::Win32::UI::HiDpi::{
@@ -107,33 +77,6 @@ async fn main() -> anyhow::Result<()> {
     let db = db::Database::new(&db_path).await?;
     info!("Database initialized");
 
-    // Create data folder for saving OCR'd frame images
-    let data_folder = std::path::Path::new(&db_path)
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."))
-        .join("data");
-    std::fs::create_dir_all(&data_folder)?;
-    let data_folder_path = data_folder.to_string_lossy().to_string();
-    info!("Data folder: {}", data_folder_path);
-
-    let ocr_api_url =
-        std::env::var("OCR_API_URL").unwrap_or_else(|_| "http://localhost:8000/ocr/raw".to_string());
-
-    info!("OCR API: {}", ocr_api_url);
-    let ocr_client = ocr::OcrClient::new(ocr_api_url);
-
-    let frame_diff_config = frame_diff::FrameDiffConfig {
-        enabled: args.frame_diff_enabled,
-        threshold: args.frame_diff_threshold,
-        force_ocr_every_frames: args.force_ocr_every_frames,
-    };
-    info!(
-        "Frame diff gate: enabled={}, threshold={}, force_every={}",
-        frame_diff_config.enabled,
-        frame_diff_config.threshold,
-        frame_diff_config.force_ocr_every_frames
-    );
-    let mut _frame_diff_gate = frame_diff::FrameDiffGate::new(frame_diff_config);
     let mut uia_diff_gate = uia::UIADiffGate::new();
 
     // Reason: serves live capture-on-demand so the agent can get a genuinely
@@ -146,21 +89,17 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    info!("Starting capture loop (OCR disabled, UIA + window context enabled)...");
+    info!("Starting capture loop (UIA tree + window context)...");
     let capture_interval = Duration::from_secs(2);
     let mut total_uia_captures: u64 = 0;
     let mut total_uia_errors: u64 = 0;
     let mut total_window_captures: u64 = 0;
     let mut total_window_errors: u64 = 0;
 
-    // OCR is disabled for testing UIA
-    // let (ocr_tx, mut ocr_rx) = tokio::sync::mpsc::channel::<(i64, image::DynamicImage)>(100);
-    // ... OCR worker disabled ...
-
     loop {
         // ===== WINDOW CONTEXT CAPTURE =====
-        // Reason: Runs independently of OCR/screenshots. Uses xcap::Window::all()
-        // to enumerate visible windows and saves to frame_context table.
+        // Uses xcap::Window::all() to enumerate visible windows and saves
+        // them to the frame_context table.
         match capture::capture_window_context_only(&db).await {
             Ok(Some(_frame_id)) => {
                 total_window_captures = total_window_captures.saturating_add(1);

@@ -27,7 +27,7 @@ function createEngineStore() {
 export const engineStatus = createEngineStore();
 
 // Navigation store
-export type View = 'hub' | 'chat' | 'brain' | 'widget' | 'rewind' | 'settings';
+export type View = 'hub' | 'chat' | 'brain' | 'rewind' | 'settings';
 
 function createNavigationStore() {
   // Reason: Chat is the one view wired to the real backend, so it's where
@@ -64,14 +64,4 @@ export const theme = createThemeStore();
 export const isEngineRunning = derived(
   engineStatus,
   $status => $status.state === 'running'
-);
-
-export const isEngineError = derived(
-  engineStatus,
-  $status => $status.state === 'error'
-);
-
-export const engineError = derived(
-  engineStatus,
-  $status => $status.error
 );

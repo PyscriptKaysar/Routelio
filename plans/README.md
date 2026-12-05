@@ -22,8 +22,11 @@ not the vision layer.
 | [02 — Live Read On Demand](02-live-read.md) | done Aug 2026, verified Sept 2026 |
 | [03 — Live Chat](03-live-chat.md) | **parked** — step 1 built then reverted; the live feed isn't needed yet |
 | [04 — Honest Actions](04-honest-actions.md) | **on hold** — live testing disproved most of it |
-| [05 — Memory Timeline](05-memory-timeline.md) | **written, not started** |
+| [05 — Memory Timeline](05-memory-timeline.md) | ✅ **done** (22 Sept 2026) — the timeline, `what_happened`, keyword `search_memory` |
 | [06 — Type through the app, read the formatting](06-see-what-the-tree-cant.md) | ✅ **done** (1 Dec 2026) — documents report formatting; real keystrokes for documents; checker evidence rule |
+| [07 — Remove RapidOCR and the dead OCR code](07-remove-rapidocr.md) | ✅ **done** (3 Dec 2026) — RapidOCR, OCR client and 7 dead engine options removed |
+| [08 — Remove the switched-off embedding pipeline](08-remove-embedding-pipeline.md) | ✅ **done** (5 Dec 2026) — ~1,330 lines + sqlite-vec; `meta` moved to the timeline schema |
+| [09 — Remove the "LLM Test" page and the old chat path](09-remove-llm-test-page.md) | ✅ **done** (5 Dec 2026) — ~1,800 lines, 7 Rust deps; app warnings 6 → 0 |
 
 **Numbers are IDs, not rankings.** A plan gets its number the day it's written,
 in the order work *started*, and it never changes — otherwise every reference to

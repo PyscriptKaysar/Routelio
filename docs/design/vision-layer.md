@@ -410,7 +410,7 @@ in a window while it sits unfocused.
 ## What we're NOT doing yet (deferred)
 | Feature | Why not now |
 |---|---|
-| **OCR route** | Read text not in the UIA tree / cross-check. Engine code exists but disabled; needs the RapidOCR server + a tool. (Terminator also exposes `includeOcr`.) |
+| **OCR route** | Read text not in the UIA tree / cross-check. Planned on Windows' built-in OCR; the old RapidOCR code was removed in Dec 2026 (plans/07). |
 | **Screenshot / vision route** | For genuinely visual content (charts, images, **video**, canvas) and spatial questions. Needs a vision-enabled model + a `get_screenshot` tool. |
 | **`find_on_screen`** | Search the tree for a specific element → return just it + location. **Subsumed by the action layer** (Terminator locators already do find→act). |
 | **Chunked / summarize-on-read** | For reading a document that itself exceeds the context window. |

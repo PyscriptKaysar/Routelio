@@ -13,7 +13,7 @@ Three processes, one database.
                     ┌─────────────────────────────────┐
                     │  Tauri app (Svelte + Rust)      │
    you ───────────► │  Hub · Chat · Brain · Rewind    │
-                    │  Widget · Settings              │
+                    │  Settings                       │
                     └───────┬─────────────────┬───────┘
                             │ invoke()        │ spawns + HTTP/SSE
                             ▼                 ▼
@@ -57,7 +57,10 @@ writes it to SQLite, plus a list of every visible window.
 | `http.rs` | Axum server on **3041**: `POST /capture`, plus the hands' routes |
 | `hands/` | **Acting.** See below |
 | `db.rs` | SQLite storage |
-| `ocr.rs`, `frame_diff.rs` | OCR + screenshot pipeline — **present but disabled** |
+
+No OCR. The RapidOCR pipeline was never switched on and was removed in Dec
+2026 ([plan 07](../plans/07-remove-rapidocr.md)); if OCR comes back it will be
+Windows' built-in one.
 
 **Diff gating:** hashes the top three tree levels and skips the DB write when
 nothing structural changed within 5s. Keeps the database from filling with
@@ -140,9 +143,8 @@ The brain. A Hono HTTP server on **3040** with SSE streaming, running
 | `task-cost.ts` | What each task cost, split into agent / check / repair / own_up. One `[cost]` line on stderr and one JSON line in `logs/task-costs.jsonl` per task, including tasks that errored |
 | `system-prompt.ts` | The contract between the model and the tools |
 | `ui-events.ts` | Trims agent events to what the Chat view needs (no 40 KB trees per frame) |
-| `embedding-worker.ts` | Background embedder — polls every 10s |
-| `db.ts` / `schema.ts` | SQLite + sqlite-vec setup |
-| `extract-chunks.ts` / `embed.ts` | Chunking and the embeddings API client |
+| `timeline/` | **Memory.** A worker turns the engine's captured trees into timeline sessions (every 5s): private windows and password fields dropped, navigation learned and stripped, text capped. No embeddings, no API calls |
+| `db.ts` | The shared writable SQLite connection |
 | `tools/` | The eight tools. `engine-client.ts` is the one place that talks to the engine |
 
 **The eight tools:**
@@ -202,18 +204,18 @@ Without this, a few questions in a row would 429.
 
 ### 3. Tauri app — `companion/apps/desktop-svelte/`
 
-The body. Rust side in `src-tauri/src/` — `lib.rs` (commands), `chat.rs`,
-`pi_agent.rs`. Frontend IPC wrappers in `src/lib/tauri.ts`.
+The body. Rust side in `src-tauri/src/` — `lib.rs` (starts and stops the
+engine), `pi_agent.rs` (starts the agent, finds its port, shuts it down).
+Five commands in all: `engine_status` / `engine_start` / `engine_stop`,
+`agent_status` / `agent_start`. Frontend wrappers in `src/lib/tauri.ts`.
 
-**Two views are wired to the backend.**
-
-- **`Chat.svelte`** — the product surface and the default view. It connects to
-  the agent service directly (`src/lib/agent/client.ts`, SSE over `fetch`) and
-  draws a live action feed: one row per step, coloured by the engine's verdict,
-  marked "background" or "took focus". Pure logic lives in
-  `src/lib/agent/turn.ts` (events → transcript) and `sse.ts`, both unit-tested.
-- **`Widget.svelte`** — the developer test panel, unchanged. It still goes
-  through the `agent_chat` command, which buffers the whole response.
+**One view is wired to the backend: `Chat.svelte`** — the product surface and
+the default view. It connects to the agent service directly
+(`src/lib/agent/client.ts`, SSE over `fetch`) and draws a live action feed: one
+row per step, coloured by the engine's verdict, marked "background" or "took
+focus". Pure logic lives in `src/lib/agent/turn.ts` (events → transcript) and
+`sse.ts`, both unit-tested. (The old "LLM Test" page was removed in Dec 2026,
+[plan 09](../plans/09-remove-llm-test-page.md).)
 
 Hub, Brain, Rewind and Settings are designed shells rendering hardcoded mock
 data.
@@ -228,17 +230,19 @@ down gracefully via `POST /shutdown` with a force-kill fallback.
 ## The database — `_db/routelio.db` (WAL)
 
 **Written by the Rust engine:**
-`frames`, `frame_context`, `uia_trees`, `ocr_text` *(empty — OCR is off)*
+`frames`, `frame_context`, `uia_trees`. *(Databases from before Dec 2026 also
+hold an empty `ocr_text` table. Nothing reads it any more.)*
 
 **Written by the Node service:**
-`content_chunks`, `chunks_vec` (sqlite-vec vec0, cosine), `chunks_fts` (FTS5),
-`embedding_cache`, `meta`
+`timeline` (+ `timeline_fts`, FTS5), `timeline_line_stats`, `meta` (the
+timeline worker's checkpoint)
 
-**Semantic memory:** UIA trees → text → ~400-token chunks with 80 overlap →
-`text-embedding-3-small` (1536 dims) → `chunks_vec`. Search merges vector and
-BM25 results **0.7 / 0.3** with min-max normalisation. Content-hash dedup, a
-500K-token/day budget (~$0.01/day), and sub-batching under OpenAI's
-300k-token/request cap.
+**Memory is keyword search, not semantic.** `search_memory` matches words in
+`timeline_fts`; `what_happened` reads the timeline by time. Embedding raw
+captures was measured at ~13.2M tokens/hour and switched off in Sept 2026
+([plan 05](../plans/05-memory-timeline.md)); the unused pipeline was removed in
+Dec 2026 ([plan 08](../plans/08-remove-embedding-pipeline.md)). Semantic search
+returns with Tier 2, over summaries (`docs/design/memory-layer.md`).
 
 ---
 
@@ -272,12 +276,11 @@ literally means "right now". HTTP is 100-300ms.
 
 | Variable | What for |
 |---|---|
-| `OPENAI_API_KEY` | Chat, the agent loop, and embeddings. Lives in `companion/services/pi-agent-service/.env` |
+| `OPENAI_API_KEY` | Chat, the agent loop and the result check. Lives in `companion/services/pi-agent-service/.env` |
 | `ROUTELIO_AGENT_THINKING` | Agent reasoning level: `off` / `minimal` / `low` (default) / `medium` / `high`. Billed as output tokens |
 | `ROUTELIO_CHECKER_THINKING` | Result-check reasoning level: `low` / `medium` (default) / `high` |
 | `ROUTELIO_COST_LOG` | Where task costs are written (default `pi-agent-service/logs/task-costs.jsonl`, gitignored) |
 | `ROUTELIO_ENGINE_PORT` | Engine HTTP port (default 3041) |
-| `OCR_API_URL` | Engine OCR endpoint — only relevant if OCR is re-enabled |
 | `ROUTELIO_ENGINE_LOG_DIR` / `ROUTELIO_ENGINE_LOG_LEVEL` | Engine log location and `RUST_LOG` level |
 
 ## Two separate Rust builds

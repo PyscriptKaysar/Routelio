@@ -36,14 +36,15 @@ const status = {
 	lastError: null as string | null,
 };
 
-function readCheckpoint(db: Database.Database): number {
+// Exported for tests/test-timeline.ts: the checkpoint must work on a fresh DB.
+export function readCheckpoint(db: Database.Database): number {
 	const row = db
 		.prepare("SELECT value FROM meta WHERE key = 'last_timeline_uia_id'")
 		.get() as { value: string } | undefined;
 	return row ? Number.parseInt(row.value, 10) : 0;
 }
 
-function writeCheckpoint(db: Database.Database, id: number): void {
+export function writeCheckpoint(db: Database.Database, id: number): void {
 	db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(
 		"last_timeline_uia_id",
 		String(id),

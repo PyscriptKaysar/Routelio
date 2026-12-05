@@ -5,7 +5,6 @@
  * 1. stdin closes immediately on Windows (pipe buffering issue)
  * 2. HTTP is debuggable with curl, no Mutex deadlocks
  * 3. SSE enables real-time streaming of agent events to frontend
- * 4. Matches the RapidOCR sidecar pattern already in this codebase
  */
 
 import { Hono } from "hono";
@@ -15,7 +14,6 @@ import { serve } from "@hono/node-server";
 import { chatModel, getAgent, requireApiKey, resetAgent, stopAgent } from "./agent.js";
 import { runTask } from "./run-task.js";
 import { buildLiveScreenSummary } from "./tools/screen-context-summary.js";
-import { getEmbeddingWorkerStatus } from "./embedding-worker.js";
 import { getTimelineStatus } from "./timeline/worker.js";
 import { releaseForeground } from "./tools/engine-client.js";
 import { toUiEvent } from "./ui-events.js";
@@ -50,15 +48,14 @@ app.get("/health", (c) => {
 });
 
 // ── Memory status ───────────────────────────────────────────────
-// Reason: the embedding worker stalled at tree 3 of 370 and failed silently for
-// weeks — nobody could tell without opening the SQLite file by hand. Anything
-// that can quietly stop working needs somewhere to say so.
+// Reason: a background worker once stalled and failed silently for weeks —
+// nobody could tell without opening the SQLite file by hand. Anything that can
+// quietly stop working needs somewhere to say so.
 //   curl http://127.0.0.1:3040/memory/status
 app.get("/memory/status", (c) => {
 	try {
 		return c.json({
 			timeline: getTimelineStatus(),
-			embeddings: getEmbeddingWorkerStatus(),
 		});
 	} catch (err) {
 		return c.json(
@@ -179,7 +176,7 @@ app.post("/stop", (c) => {
 
 // ── Graceful shutdown ──────────────────────────────────────────
 // Reason: Called by Rust (Tauri) before killing the process, so the
-// embedding worker stops cleanly and the port is released. This is
+// timeline worker stops cleanly and the port is released. This is
 // the primary fix for the "zombie on port 3040" issue — child.kill()
 // alone doesn't reliably close the server on Windows.
 app.post("/shutdown", (c) => {

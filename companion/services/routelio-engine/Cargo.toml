@@ -7,14 +7,10 @@ edition = "2021"
 # Window capture
 xcap = "0.4.1"
 
-# Image processing
+# Image processing (resize + PNG encode for /screenshot)
 image = "0.25"
-image-compare = "0.4.1"
-# PNG bytes in JSON for /screenshot (already in the dependency tree)
+# PNG bytes in JSON for /screenshot
 base64 = "0.22"
-
-# HTTP client (for RapidOCR)
-reqwest = { version = "0.12", features = ["json"] }
 
 # HTTP server (live capture-on-demand endpoint for the agent)
 axum = "0.8"

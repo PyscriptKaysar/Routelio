@@ -5,23 +5,35 @@
 > The detail lives in the plan doc it points at (see [`plans/`](plans/)).
 > The long-term direction lives in [`PLANNING.md`](PLANNING.md).
 
-**Updated:** 1 Dec 2026
+**Updated:** 5 Dec 2026
 
 ---
 
 ## Active
 
-**Merging `exp/fable-free-run` into `main`** (1 Dec 2026). The branch does
-the basic tasks right (plan 06, checkpoint 2). `PLANNING.md` and
-`TECHSTACK.md` updated to match. Pushing to GitHub waits for the founder.
+**Project cleanup** — done 5 Dec 2026, waiting to be committed. Removed what
+isn't used, checking each step didn't break what works.
 
-Background for the branch: [`docs/fable-run.md`](docs/fable-run.md) (the
-unsupervised run and feedback 1–5).
+- ✅ Step 1 — a clean root: reference clones moved to `_reference/`, the unused
+  screenpipe tree and empty folders deleted.
+- ✅ Step 2 — [plan 07: remove RapidOCR](plans/07-remove-rapidocr.md).
+- ✅ Step 3 — junk sweep: the 14 old Terminator smoke tests + their summary
+  (app launching stays covered by `e2e-calculator.ts`), `tests/gemini.md`,
+  the engine's copied `src/README.md`, the broken `examples/test_easy.rs`,
+  stale `pi-agent-service/dist/`.
+- ✅ Step 4 — [plan 08: remove the embedding pipeline](plans/08-remove-embedding-pipeline.md).
+- ✅ Step 5 — [plan 09: remove the "LLM Test" page](plans/09-remove-llm-test-page.md).
+- ✅ Step 6 — leftovers: the stray `routelio-engine/_db` (190 MB, a hand-run
+  test), the outdated agent README, dead `build`/`start` scripts, two unused
+  stores, the empty `ocr_text` table, plan 05's index line.
+
+**Cleanup is finished.** Restructuring (e.g. splitting `uia.rs`, 1,198 lines)
+is deliberately not part of it. Next: commit, then Shadow Mode (item 2 below).
 
 ## After that — my recommendation, in order
 
-1. **Code review of the hands.** Tested by running, never read through.
-   `/code-review high` on the merged code.
+1. ~~**Code review of the hands.**~~ Done 2 Dec; findings parked in
+   [plan 06](plans/06-see-what-the-tree-cant.md) "Known issues".
 2. **Shadow Mode is now buildable.** A recorded workflow needs replay you can
    verify without stealing the screen; that's what exists now. This is the
    steel-business feature. Needs a plan, and your action-layer problem from
@@ -76,6 +88,9 @@ which looked correct every time.
 
 | What | When | Plan |
 |---|---|---|
+| **Removed the "LLM Test" page** and everything only it used: old `chat.rs`, LLM settings, the memory-sync loop, `agent_chat`, 7 Rust deps; ~1,800 lines. Real app verified start to exit | Dec 5, 2026 | [`plans/09-remove-llm-test-page.md`](plans/09-remove-llm-test-page.md) |
+| **Removed the embedding pipeline**: worker, hybrid search, chunker, OpenAI embeddings client, sqlite-vec; ~1,330 lines. `meta` now created by the timeline schema (test added). Timeline verified on the real DB | Dec 5, 2026 | [`plans/08-remove-embedding-pipeline.md`](plans/08-remove-embedding-pipeline.md) |
+| **Removed RapidOCR**: the Python server, the engine's OCR client and frame gate, 7 ignored engine options, the `ocr_text` table setup; 854 lines. Hands smoke test 41/41 | Dec 3, 2026 | [`plans/07-remove-rapidocr.md`](plans/07-remove-rapidocr.md) |
 | **Type through the app, read the formatting**: documents report bold/italic/underline/strikethrough from Windows; Notepad-style documents get real keystrokes; text shown as escaped strings; the result check only confirms what it can see. Calculator, Notepad formatting, saving and the test form all right | Nov 30 – Dec 1, 2026 | [`plans/06-see-what-the-tree-cant.md`](plans/06-see-what-the-tree-cant.md) |
 | **Cost per task**: every chat task logs its cost, split into agent / check / repair / own_up, to `logs/task-costs.jsonl`. First step before the action-layer redesign (UFO study: the model judges each step from before/after screenshots) | Nov 30, 2026 | — (small: `task-cost.ts`, `tests/test-task-cost.ts`) |
 | **Feedback 2–5**: values entered as values + provenance guard; diagnose before retry; checker judges multi-part requests; look behind toggles/menus/tabs; Notepad's menus readable, no guessed shortcuts | Nov 18–22, 2026 | [`docs/fable-run.md`](docs/fable-run.md) §11–14 |
@@ -85,7 +100,7 @@ which looked correct every time.
 | **Clock fix** — the engine stores UTC and that raw string was shown to the model, which reads it as the current time. Now localised. Storage unchanged | Sept 19, 2026 | — (small fix, `screen.ts` + `tests/test-local-time.ts`) |
 | Live read on demand — fixes stale "right now" answers | built Aug 2026, verified Sept 2026 | [`plans/02-live-read.md`](plans/02-live-read.md) |
 | Action layer — the four tools shipped, but **not reliable**: no verify-after-action, no disabled-element handling. *Replaced Nov 2026* | Feb 2026 | [`plans/01-action-layer.md`](plans/01-action-layer.md) |
-| Semantic memory — sqlite-vec + FTS5 hybrid search | Feb 2026 | — |
+| Semantic memory — sqlite-vec + FTS5 hybrid search. *Switched off Sept 2026, removed Dec 2026 (plan 08)* | Feb 2026 | — |
 
 ## Known limitations (not bugs — accepted, documented)
 

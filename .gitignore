@@ -62,15 +62,7 @@ onnxruntime-*/
 *.dylib
 
 # Reference clones of other people's projects — read locally, not ours to publish
-open-interpreter/
-openclaw/
-pi-mono/
-routelio-screenpipe/
-routelio-terminator/
+_reference/
 
-# Unused screenpipe tree (holds the large ONNX/CUDA binaries) — see claude.md
-companion/services/engine/
-
-# Personal data: local capture database and real screenshots
+# Personal data: local capture database
 _db/
-test-ocrimages/

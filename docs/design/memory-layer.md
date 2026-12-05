@@ -205,6 +205,13 @@ whether it's legal. It gets designed with the schema, not after it.
 7. **Embed the summaries.** This is where semantic search earns its place —
    small volume, high signal.
 
+> **Old code to borrow from:** the raw-tree pipeline was removed in Dec 2026
+> ([plan 08](../../plans/08-remove-embedding-pipeline.md)). Its last version is
+> in commit `d45e820`, under `companion/services/pi-agent-service/src/`:
+> `embed.ts` (OpenAI client: batching, retry, cache), `tools/hybrid-search.ts`
+> (vector + BM25 merge), `schema.ts` (sqlite-vec tables).
+> `git show d45e820:companion/services/pi-agent-service/src/embed.ts`
+
 ## Tier 3 — Later
 
 - The user profile (durable facts, habits, projects)
