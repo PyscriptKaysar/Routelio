@@ -40,8 +40,15 @@ model sees changes without before/after perception tests.
   for the user to stop typing" feature (nothing read it); two wrong comments
   (typing speed, what screenshots are for). `smoke-hands.ts` 41/41 before and
   after; 89 engine tests pass.
-- Next: the rest of the engine — `uia.rs`, capture, db, `http.rs` (its
-  `/capture` route has no callers; raw captures are kept forever), then the app.
+- ✅ Dead `/capture` route removed (`http.rs`, + the old window matcher in
+  `uia.rs`). Checked: no caller in code, tests or scripts; replaced by
+  `/snapshot` on 15 Nov (commit eebaebb); 0 requests in the engine logs.
+  After: `/capture` 404, agent live read works, `smoke-hands.ts` 41/41.
+- Next: the rest of the engine — `uia.rs`, `capture.rs`, `db.rs`, `main.rs` —
+  then the app.
+- **Parked (founder, 5 Dec):** raw captures (`uia_trees`) are kept forever —
+  93 of the database's 94 MB, incl. private windows the timeline refuses.
+  Leave as is until the product is further along.
 
 Shadow Mode (item 2 below) after the review.
 
@@ -103,6 +110,7 @@ which looked correct every time.
 
 | What | When | Plan |
 |---|---|---|
+| **Dead `/capture` route removed** (+ its window matcher, 120 lines). No callers since 15 Nov, 0 requests in logs; live reads verified through `/snapshot` | Dec 5, 2026 | — (small fix) |
 | **Engine hands review**: no bugs; dead idle-time tracking removed, two comments corrected. `smoke-hands.ts` 41/41 before and after | Dec 5, 2026 | — (small fix) |
 | **Agent service review**: memory retention date bug fixed (with a test); unused checker setting removed; unused `/status`, `conversationId`, dead cap removed; ~10 wrong comments fixed. Tool output byte-identical before/after | Dec 5, 2026 | [`plans/10-agent-review-safe-fixes.md`](plans/10-agent-review-safe-fixes.md) |
 | **Removed the "LLM Test" page** and everything only it used: old `chat.rs`, LLM settings, the memory-sync loop, `agent_chat`, 7 Rust deps; ~1,800 lines. Real app verified start to exit | Dec 5, 2026 | [`plans/09-remove-llm-test-page.md`](plans/09-remove-llm-test-page.md) |

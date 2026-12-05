@@ -25,18 +25,12 @@ use {
                 PROCESS_QUERY_LIMITED_INFORMATION,
             },
         },
-        UI::WindowsAndMessaging::{
-            EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
-            GetWindowThreadProcessId, IsWindowVisible,
-        },
+        UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
     },
 };
 
 #[cfg(target_os = "windows")]
-use windows::{
-    core::BOOL,
-    Win32::Foundation::{HWND, LPARAM},
-};
+use windows::Win32::Foundation::HWND;
 
 /// Represents a node in the UI tree
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -464,83 +458,6 @@ pub fn capture_window_tree_hooked(
         app_name,
         tree,
     })
-}
-
-/// Find a visible top-level window whose title contains `needle`
-/// (case-insensitive). Returns the best match, or `None`.
-///
-/// # Reason
-/// Live-read-on-demand needs an HWND for a window the user names in a
-/// question ("the powershell terminal"). Titles are matched loosely because
-/// the LLM passes human phrasing, not exact titles. Shorter titles win ties:
-/// an exact-ish match like "Calculator" should beat a long editor tab title
-/// that merely contains the same word.
-#[cfg(target_os = "windows")]
-pub fn find_window_by_name(needle: &str) -> Option<(HWND, String)> {
-    struct Ctx {
-        needle: String,
-        best: Option<(isize, String)>,
-    }
-
-    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let ctx = &mut *(lparam.0 as *mut Ctx);
-
-        if !IsWindowVisible(hwnd).as_bool() {
-            return BOOL(1); // keep enumerating
-        }
-
-        let len = GetWindowTextLengthW(hwnd);
-        if len <= 0 {
-            return BOOL(1);
-        }
-
-        let mut buf = vec![0u16; (len + 1) as usize];
-        let copied = GetWindowTextW(hwnd, &mut buf);
-        if copied <= 0 {
-            return BOOL(1);
-        }
-
-        let title = String::from_utf16_lossy(&buf[..copied as usize]);
-        if title.to_lowercase().contains(&ctx.needle) {
-            // Reason: prefer the shortest matching title — a window actually
-            // named "Calculator" beats "notes about calculator - VS Code".
-            let better = match &ctx.best {
-                None => true,
-                Some((_, current)) => title.len() < current.len(),
-            };
-            if better {
-                ctx.best = Some((hwnd.0 as isize, title));
-            }
-        }
-
-        BOOL(1)
-    }
-
-    let mut ctx = Ctx {
-        needle: needle.to_lowercase(),
-        best: None,
-    };
-
-    unsafe {
-        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut ctx as *mut Ctx as isize));
-    }
-
-    ctx.best
-        .map(|(raw, title)| (HWND(raw as *mut std::ffi::c_void), title))
-}
-
-/// Find a window by name and capture its UIA tree right now.
-#[cfg(target_os = "windows")]
-pub fn capture_window_tree_by_name(
-    name: &str,
-    max_depth: Option<usize>,
-) -> Result<UIACaptureResult, UIAError> {
-    let (hwnd, title) = find_window_by_name(name).ok_or_else(|| {
-        UIAError::PlatformError(format!("No visible window matching '{name}'"))
-    })?;
-
-    debug!("Live capture: '{}' matched window '{}'", name, title);
-    capture_window_tree_by_hwnd(hwnd, max_depth)
 }
 
 /// Filter the tree to remove noise while preserving structure.

@@ -54,7 +54,7 @@ writes it to SQLite, plus a list of every visible window.
 | `main.rs` | The 2s capture loop |
 | `uia.rs` | Accessibility-tree walk + the diff gate. Prunes hidden 1×1 browser chrome, but never a popup's root (`Window`/`Menu`): Windows 11 Notepad's open menu hangs off a popup that reports no size |
 | `capture.rs` | Visible-window context — title, app, bounds, z-order |
-| `http.rs` | Axum server on **3041**: `POST /capture`, plus the hands' routes |
+| `http.rs` | Axum server on **3041**: the hands' routes, plus `/health` |
 | `hands/` | **Acting.** See below |
 | `db.rs` | SQLite storage |
 
@@ -66,9 +66,10 @@ Windows' built-in one.
 nothing structural changed within 5s. Keeps the database from filling with
 duplicates of a screen you're just reading.
 
-**Live capture** (`POST /capture`, `{ window, maxDepth }`) walks a *named* window
-on demand rather than the foreground one — same walker, same output shape. Costs
-0.25s for Notepad, ~1s for Chrome, ~5s for VS Code.
+**Live read** (`POST /snapshot`, below) walks a *named* window on demand rather
+than the foreground one — same walker, same output shape, plus a ref on every
+element. Costs 0.25s for Notepad, ~1s for Chrome, ~5s for VS Code. (It replaced
+the first live read, `POST /capture` from plan 02, in Nov 2026.)
 Port overridable with `ROUTELIO_ENGINE_PORT`.
 
 #### The hands — `routelio-engine/src/hands/`

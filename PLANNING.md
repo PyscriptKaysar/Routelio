@@ -28,7 +28,7 @@ on what it sees. No background jobs, no shadow mode — just the core loop.
   foreground window's UIA tree every 2s, diff-gated to skip unchanged screens,
   into SQLite. Structured, <100ms, private, and directly actionable.
 - **Live read on demand.** The agent can ask the engine to capture a named
-  window *right now* (`POST /capture`, port 3041) when the question means "right
+  window *right now* (`POST /snapshot`, port 3041) when the question means "right
   now" — see [`plans/02-live-read.md`](plans/02-live-read.md).
 - **Window context.** Visible-window list (app, title, bounds) → `frame_context`.
 - **Still to come:** the OCR route (dense text off pixels — PDFs, scans) and the

@@ -41,8 +41,7 @@ struct SnapshotRequest {
     max_depth: Option<usize>,
 }
 
-/// Same shape as `/capture`'s response (plus `hwnd`), so the agent parses
-/// both with one code path. The difference is that nodes here carry `id`.
+/// A live tree of one window. Every node carries `id` — its ref.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SnapshotResponse {
