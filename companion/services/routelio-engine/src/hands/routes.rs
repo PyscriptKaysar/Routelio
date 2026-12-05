@@ -8,7 +8,7 @@
 //! | `POST /keys`     | key combo or text to a window (borrows the foreground)   |
 //! | `POST /release`  | return a foreground still on loan                        |
 //! | `POST /screenshot` | PNG of a named window (base64), even behind others     |
-//! | `GET  /desktop`  | foreground window, cursor, user idle time                |
+//! | `GET  /desktop`  | foreground window and cursor                             |
 //! | `GET  /windows`  | every open window, right now, front to back              |
 
 use axum::extract::State;
@@ -227,21 +227,16 @@ struct DesktopResponse {
     foreground_hwnd: isize,
     foreground_title: String,
     cursor: (i32, i32),
-    /// Milliseconds since the user last touched keyboard or mouse.
-    /// `null` when the last input was Routelio's own.
-    user_idle_ms: Option<u64>,
 }
 
 /// Where the user's attention is. Lets a caller prove an action ran in the
 /// background: read this before and after, and nothing should have moved.
 async fn desktop() -> Json<DesktopResponse> {
     let fg = input::foreground();
-    let idle = input::user_idle_ms();
     Json(DesktopResponse {
         foreground_hwnd: fg,
         foreground_title: input::window_title(fg),
         cursor: input::cursor(),
-        user_idle_ms: (idle != u64::MAX).then_some(idle),
     })
 }
 

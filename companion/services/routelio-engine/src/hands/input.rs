@@ -12,18 +12,16 @@
 //! if they didn't. The founder tried it and didn't want it: it refused when
 //! it shouldn't have, and a keypress that was asked for should just happen.)
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
-use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-    KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-    MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MOUSE_EVENT_FLAGS,
+    VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowTextLengthW,
@@ -33,14 +31,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::BOOL;
 
 use super::keys::KeyCombo;
-
-/// Tick count of our own most recent injected input.
-///
-/// # Reason
-/// `GetLastInputInfo` can't tell the user's keystrokes from ours. Without
-/// this, every foreground action would look like "the user is typing" to the
-/// next one and each step would wait out the politeness delay.
-static LAST_INJECTED_TICK: AtomicU32 = AtomicU32::new(0);
 
 pub fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut std::ffi::c_void)
@@ -143,30 +133,6 @@ pub fn visible_windows() -> Vec<(isize, String)> {
     out
 }
 
-/// Milliseconds since the *user* last touched the keyboard or mouse.
-/// Our own injected input doesn't count.
-pub fn user_idle_ms() -> u64 {
-    let mut info = LASTINPUTINFO {
-        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
-        dwTime: 0,
-    };
-    if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
-        return u64::MAX;
-    }
-    let ours = LAST_INJECTED_TICK.load(Ordering::Relaxed);
-    // Reason: if the most recent input happened no later than ~60ms after our
-    // last injection, it *was* our injection. Treat the user as idle.
-    // (Signed so "the last input was before ours" also counts.)
-    if ours != 0 && (info.dwTime.wrapping_sub(ours) as i32) < 60 {
-        return u64::MAX;
-    }
-    unsafe { GetTickCount() }.wrapping_sub(info.dwTime) as u64
-}
-
-fn mark_injected() {
-    LAST_INJECTED_TICK.store(unsafe { GetTickCount() }.max(1), Ordering::Relaxed);
-}
-
 fn key_input(vk: u16, up: bool) -> INPUT {
     // Reason: arrows, Home/End, PgUp/PgDn, Ins/Del and Win are "extended"
     // keys. Without the flag Windows treats them as their numpad twins, and
@@ -217,7 +183,6 @@ fn send(inputs: &[INPUT]) -> Result<(), String> {
         return Ok(());
     }
     let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
-    mark_injected();
     if sent as usize == inputs.len() {
         Ok(())
     } else {
@@ -242,8 +207,8 @@ const CHAR_GAP: Duration = Duration::from_millis(20);
 /// One character per `SendInput`, with a short gap. Sent in bursts, a busy
 /// app (Notepad redrawing spell-check marks) turned " added text" into
 /// " dddd tttt": a Unicode key press carries its character in per-thread
-/// state that the next press overwrites before the app reads it. ~6 ms a
-/// character is still faster than any person types.
+/// state that the next press overwrites before the app reads it. 20 ms a
+/// character (~50 a second) is still faster than any person types.
 pub fn send_text(text: &str) -> Result<(), String> {
     for ch in text.chars() {
         let mut events: Vec<INPUT> = Vec::new();

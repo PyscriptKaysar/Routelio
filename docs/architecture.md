@@ -82,7 +82,7 @@ Port overridable with `ROUTELIO_ENGINE_PORT`.
 | `POST /release` | End of a task: close any menu or drop-down the task opened and left open, and hand back a foreground still on loan |
 | `POST /screenshot` | PNG of one named window (base64, long side ≤ 1280 px), even behind others. **Not used by the agent yet**: kept for apps with no usable tree (plans/06 found vision unreliable for judging formatting) |
 | `GET /windows` | Every open window right now (the stored list is capped at 12) |
-| `GET /desktop` | Foreground window, cursor, user idle time |
+| `GET /desktop` | Foreground window and cursor (tests use it to prove an action stayed in the background) |
 
 | File | Job |
 |---|---|

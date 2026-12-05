@@ -35,8 +35,13 @@ Only behaviour-preserving fixes unless there's a real failure; nothing the
 model sees changes without before/after perception tests.
 - ✅ Agent service — [plan 10](plans/10-agent-review-safe-fixes.md): a bug
   fixed with a test, an unused setting removed, dead code and wrong comments; model input proven identical.
-- Next: the engine's hands (`hands/`), then the rest of the engine (incl. raw
-  captures kept forever — found in plan 10), then the app.
+- ✅ Engine hands (`hands/`, 16 files, ~4,600 lines) — no bugs found. Small
+  fix, no plan: removed idle-time tracking left over from the dropped "wait
+  for the user to stop typing" feature (nothing read it); two wrong comments
+  (typing speed, what screenshots are for). `smoke-hands.ts` 41/41 before and
+  after; 89 engine tests pass.
+- Next: the rest of the engine — `uia.rs`, capture, db, `http.rs` (its
+  `/capture` route has no callers; raw captures are kept forever), then the app.
 
 Shadow Mode (item 2 below) after the review.
 
@@ -98,6 +103,7 @@ which looked correct every time.
 
 | What | When | Plan |
 |---|---|---|
+| **Engine hands review**: no bugs; dead idle-time tracking removed, two comments corrected. `smoke-hands.ts` 41/41 before and after | Dec 5, 2026 | — (small fix) |
 | **Agent service review**: memory retention date bug fixed (with a test); unused checker setting removed; unused `/status`, `conversationId`, dead cap removed; ~10 wrong comments fixed. Tool output byte-identical before/after | Dec 5, 2026 | [`plans/10-agent-review-safe-fixes.md`](plans/10-agent-review-safe-fixes.md) |
 | **Removed the "LLM Test" page** and everything only it used: old `chat.rs`, LLM settings, the memory-sync loop, `agent_chat`, 7 Rust deps; ~1,800 lines. Real app verified start to exit | Dec 5, 2026 | [`plans/09-remove-llm-test-page.md`](plans/09-remove-llm-test-page.md) |
 | **Removed the embedding pipeline**: worker, hybrid search, chunker, OpenAI embeddings client, sqlite-vec; ~1,330 lines. `meta` now created by the timeline schema (test added). Timeline verified on the real DB | Dec 5, 2026 | [`plans/08-remove-embedding-pipeline.md`](plans/08-remove-embedding-pipeline.md) |

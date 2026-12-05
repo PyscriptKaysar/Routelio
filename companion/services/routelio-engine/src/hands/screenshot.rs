@@ -2,10 +2,10 @@
 //!
 //! # Reason
 //! The tree says what a control *is* and what text it holds, not how it
-//! looks. "Type this in bold" came out plain in Notepad and was marked done,
-//! because the tree showed the right words and nothing showed that they were
-//! plain (plans/06). A screenshot is the evidence for formatting, colour,
-//! layout, and for windows whose tree is empty.
+//! looks. Built for plans/06 to judge formatting — but a vision model called
+//! plain text bold about 1 time in 4, so formatting is read from TextPattern
+//! instead (`format.rs`). Kept for what no tree can show: colour, layout,
+//! images, and windows whose tree is empty. Not used by the agent yet.
 //!
 //! Uses xcap, which captures with `PrintWindow(PW_RENDERFULLCONTENT)`, so a
 //! window behind others is captured as itself, not as what covers it.
