@@ -65,49 +65,31 @@ app.get("/memory/status", (c) => {
 	}
 });
 
-// ── Agent status ────────────────────────────────────────────────
-app.get("/status", (c) => {
-	try {
-		const agent = getAgent();
-		const state = agent.state;
-		return c.json({
-			isStreaming: state.isStreaming,
-			messageCount: state.messages.length,
-			hasError: !!state.error,
-			error: state.error ? String(state.error) : null,
-		});
-	} catch (err) {
-		return c.json({ error: String(err) }, 500);
-	}
-});
-
 // ── Chat (SSE streaming) ───────────────────────────────────────
+// Reason: one conversation — the agent is a single instance and keeps its own
+// history. POST /reset starts a new one.
 app.post("/chat", async (c) => {
-	const body = (await c.req.json().catch(() => ({}))) as {
-		message?: string;
-		conversationId?: string;
-	};
+	const body = (await c.req.json().catch(() => ({}))) as { message?: string };
 
 	if (!body.message) {
 		return c.json({ error: "message is required" }, 400);
 	}
 
 	const agent = getAgent();
-	const conversationId = body.conversationId ?? "default";
 	const userMessage = body.message;
 
 	// Reason: Pre-attach a compact window summary so the LLM already knows
 	// what apps are open without calling list_windows. Saves one full API
-	// round trip (~500-2000ms). Zero cost — just string concatenation from SQLite.
-	// Inspired by chat.rs which pre-attached OCR context to every message.
+	// round trip (~500-2000ms). No model call — the engine's live window list,
+	// or the last stored one if the engine is down.
 	const screenSummary = await buildLiveScreenSummary();
 	const augmentedMessage = screenSummary
 		? `${userMessage}\n\n${screenSummary}`
 		: userMessage;
 
 	return streamSSE(c, async (stream) => {
-		// Reason: Subscribe to agent events and forward each as an SSE event.
-		// The frontend (or Rust) can process these for real-time UI updates.
+		// Reason: Subscribe to agent events and forward each as an SSE event,
+		// so the Chat view can draw the work as it happens.
 		const unsubscribe = agent.subscribe((event: AgentEvent) => {
 			// Reason: send the trimmed form — see ui-events.ts. The raw events
 			// carry whole UIA trees and would flood the window.
@@ -115,7 +97,7 @@ app.post("/chat", async (c) => {
 			if (!ui) return;
 			stream.writeSSE({
 				event: "agent_event",
-				data: JSON.stringify({ conversationId, event: ui }),
+				data: JSON.stringify({ event: ui }),
 			});
 		});
 
@@ -127,30 +109,18 @@ app.post("/chat", async (c) => {
 				stream.writeSSE({
 					event: "agent_event",
 					data: JSON.stringify({
-						conversationId,
 						event: { type: "result_check", phase: check.phase, ...(check.check ?? {}) },
 					}),
 				});
 			});
 
-			// Get the assistant's final response
-			const messages = agent.state.messages;
-			const lastMessage = messages[messages.length - 1];
-
-			await stream.writeSSE({
-				event: "done",
-				data: JSON.stringify({
-					message: lastMessage,
-					conversationId,
-				}),
-			});
+			// Reason: the reply already reached the Chat view through the events
+			// above; "done" only says the task is over.
+			await stream.writeSSE({ event: "done", data: "{}" });
 		} catch (err) {
 			await stream.writeSSE({
 				event: "error",
-				data: JSON.stringify({
-					error: err instanceof Error ? err.message : String(err),
-					stack: err instanceof Error ? err.stack : undefined,
-				}),
+				data: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
 			});
 		} finally {
 			unsubscribe();

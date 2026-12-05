@@ -4,16 +4,17 @@
  * Reason: Eliminates the need for the LLM to call list_windows as a
  * separate tool just to know what apps are open. Pre-attaching this
  * saves one full LLM round trip (~500-2000ms) on every question.
- * Inspired by the old chat.rs approach that pre-attached OCR context.
  *
- * Cost: Zero — this is string concatenation from SQLite data, no LLM call.
- * Token overhead: ~50-100 tokens (negligible vs 17K+ without this).
+ * Cost: no model call — the engine's live window list, or the last stored
+ * one when the engine is down. Token overhead: ~50-100 tokens.
  */
 
 import Database from "better-sqlite3";
 import { getDbPath } from "./db-path.js";
 import { openWindows } from "./engine-client.js";
 
+// Reason: 50 chars is enough for the model to recognise a window; longer
+// titles (e.g. "My Very Long Document Title — Google Docs") are shortened.
 const short = (title: string) => (title.length > 50 ? `${title.slice(0, 47)}...` : title);
 
 /**
@@ -79,16 +80,13 @@ export function buildScreenSummary(): string | null {
 		const focusedApp = row.focused_app ?? "Unknown";
 		const focusedTitle = row.focused_title ?? "";
 
-		// Reason: Build a compact line listing other open apps.
-		// Format: "App (title)" but truncate long titles to keep it brief.
-		// Skip the focused window — it's already shown on its own line.
+		// Reason: Build a compact line listing other open apps, as "App (title)"
+		// with long titles shortened (see short()). Skip the focused window —
+		// it's already shown on its own line.
 		const otherApps: string[] = [];
 		for (const win of windows) {
 			if (win.app_name === focusedApp && win.title === focusedTitle) continue;
-
-			// Reason: Truncate long titles (e.g., "My Very Long Document Title — Google Docs")
-			// to keep the summary compact. 50 chars is enough for the LLM to identify the content.
-			const shortTitle = win.title.length > 50 ? `${win.title.slice(0, 47)}...` : win.title;
+			const shortTitle = short(win.title);
 			otherApps.push(shortTitle ? `${win.app_name} (${shortTitle})` : win.app_name);
 		}
 

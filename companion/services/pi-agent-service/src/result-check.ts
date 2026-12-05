@@ -11,13 +11,12 @@
  * the window — and a separate model call is asked a narrow question: given
  * what was asked, what was actually entered, and what is on screen now, is
  * the OUTCOME the user asked for on screen? It works out the expected outcome
- * itself (with low reasoning — see judge()), compares it with the window, and
- * uses the record of what was entered to explain a mismatch. It never sees the
- * agent's own account of its work.
+ * itself (with reasoning — see judge()), compares it with the window, and
+ * uses the record of what was entered to explain a mismatch.
  *
- * The comparison is deliberately a second opinion on evidence, not the agent
- * marking its own homework: it sees the engine's record of which elements
- * were acted on, not the agent's account of it.
+ * It is deliberately a second opinion on evidence, not the agent marking its
+ * own homework: it sees the engine's record of which elements were acted on,
+ * never the agent's own account of its work.
  */
 
 import { completeSimple, type Api, type Model, type Usage } from "@mariozechner/pi-ai";
@@ -151,7 +150,7 @@ const WINDOW_CHARS = 4_000;
 // Reason: "medium", not "low" — at low the checker did its own arithmetic
 // wrong 1 time in 105 (128 × 46 + 99 = "5,906"), and in the founder's run let
 // 6,336 pass for 33 × 99 − 99 × 2. One call per task, so the cost is small.
-export const CHECKER_THINKING = (process.env.ROUTELIO_CHECKER_THINKING ?? "medium") as "low" | "medium" | "high";
+export const CHECKER_THINKING = "medium";
 const MAX_WINDOWS = 3;
 
 /** Read the windows that were acted on, as they are right now. */

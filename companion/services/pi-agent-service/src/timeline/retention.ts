@@ -44,9 +44,12 @@ export function pruneTimeline(db: Database.Database): {
 	deletedByAge: number;
 	deletedBySize: number;
 } {
+	// Reason: julianday() on both sides, never a text compare — stored stamps
+	// have a 'T', datetime() a space, and 'T' sorts above ' ', so rows from the
+	// cutoff's own day survived a day too long (tests/test-timeline.ts).
 	const byAge = db
 		.prepare(
-			`DELETE FROM timeline WHERE ended_at < datetime('now', ?)`,
+			`DELETE FROM timeline WHERE julianday(ended_at) < julianday('now', ?)`,
 		)
 		.run(`-${maxDays()} days`).changes;
 

@@ -51,7 +51,7 @@ process.on("uncaughtException", (error) => {
 const port = Number.parseInt(process.env.PORT || "3040", 10);
 
 try {
-	// Reason: Eager init surfaces DEEPSEEK_API_KEY missing or model errors now,
+	// Reason: Eager init surfaces a missing OPENAI_API_KEY or model errors now,
 	// not on the first /chat request 30 seconds later.
 	console.error("[pi-agent-service] Initializing agent...");
 	initAgent();

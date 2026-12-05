@@ -9,8 +9,8 @@
  * carries the *shape* of the work — which step, what verdict, what changed —
  * and never the bulk.
  *
- * This only affects the `agent_event` SSE frames. The model's input and the
- * final `done` frame (which the Rust side reads) are untouched.
+ * This only affects the `agent_event` SSE frames. The model's input is
+ * untouched.
  */
 
 import type { AgentEvent } from "@mariozechner/pi-agent-core";

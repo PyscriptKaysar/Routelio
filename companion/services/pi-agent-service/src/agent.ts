@@ -19,12 +19,6 @@ import { SYSTEM_PROMPT } from "./system-prompt.js";
 import { resetTurnGuard } from "./tools/turn-guard.js";
 import { clearSources } from "./tools/provenance.js";
 
-// Reason: gpt-5.4-mini — a newer-generation "mini" that's much stronger than
-// gpt-4o-mini at pulling a specific element out of a large, noisy UIA tree
-// (gpt-4o-mini hallucinated on big windows like VS Code). Still cheap for
-// testing: $0.75/M input, $4.50/M output, $0.075/M cached, 1.1M context.
-// Custom Model object because pi-ai's getModel() doesn't expose it with our
-// preferred settings.
 /**
  * How hard the agent thinks before each step. "low" by default; set
  * ROUTELIO_AGENT_THINKING=off to trade correctness for ~1-2s less per turn.
@@ -35,6 +29,12 @@ const AGENT_THINKING: AgentThinking = (THINKING_LEVELS as readonly string[]).inc
 	? (process.env.ROUTELIO_AGENT_THINKING as AgentThinking)
 	: "low";
 
+// Reason: gpt-5.4-mini — a newer-generation "mini" that's much stronger than
+// gpt-4o-mini at pulling a specific element out of a large, noisy UIA tree
+// (gpt-4o-mini hallucinated on big windows like VS Code). Still cheap for
+// testing: $0.75/M input, $4.50/M output, $0.075/M cached, 1.1M context.
+// Custom Model object because pi-ai's getModel() doesn't expose it with our
+// preferred settings.
 export const chatModel: Model<"openai-responses"> = {
 	id: "gpt-5.4-mini",
 	name: "GPT-5.4 Mini",
@@ -44,7 +44,7 @@ export const chatModel: Model<"openai-responses"> = {
 	api: "openai-responses",
 	provider: "openai",
 	baseUrl: "https://api.openai.com/v1",
-	// Reason: on, at a low level (see AGENT_THINKING below). Measured on the
+	// Reason: on, at a low level (see AGENT_THINKING above). Measured on the
 	// founder's mixed sums: with reasoning off the model keyed "128 × 46 + 99
 	// − 105 × 2000" straight through every time, even after being told
 	// exactly what was wrong, or typed an answer it had worked out itself.
@@ -58,12 +58,13 @@ export const chatModel: Model<"openai-responses"> = {
 // ── History pruning (context-window guard) ──────────────────────
 // Reason: The agent keeps the full conversation forever, and screen-context
 // tool results are huge (a VS Code UIA tree ≈ tens of thousands of tokens).
-// Without this, a few questions balloon the history past gpt-4o-mini's 128k
-// context / 200k TPM and every later request 429s + locks up. We trim OLD
-// screen-context tool results (oldest first) once history passes a budget,
-// keeping recent turns intact. Copies OpenClaw's context-pruning approach via
-// pi-agent-core's transformContext hook.
-const HISTORY_TOKEN_BUDGET = 60_000; // well under 128k window / 200k TPM
+// The whole history is re-sent on every model call, so without a bound each
+// question costs more and answers slower than the last. (On gpt-4o-mini, with
+// a 128k window, a few questions made every later request 429 and lock up.)
+// We trim OLD screen-context tool results (oldest first) once history passes a
+// budget, keeping recent turns intact. Copies OpenClaw's context-pruning
+// approach via pi-agent-core's transformContext hook.
+const HISTORY_TOKEN_BUDGET = 60_000; // a cost/speed bound, far below the model's window
 const PROTECT_RECENT_MESSAGES = 6; // ~3 user/assistant turns kept fully intact
 const CLEARED_PLACEHOLDER =
 	"[old screen context cleared to keep the conversation within the model's context window]";
@@ -109,18 +110,12 @@ function pruneHistory(messages: AgentMessage[]): AgentMessage[] {
 
 /**
  * Create a new Pi Agent instance with Routelio tools.
- * Throws immediately if DEEPSEEK_API_KEY is missing (fail-fast).
+ * Throws immediately if OPENAI_API_KEY is missing (fail-fast).
  */
 export function createAgent(): Agent {
 	// Reason: a new agent is a new conversation — see resetAgent.
 	clearSources();
-	const apiKey = process.env.OPENAI_API_KEY;
-	if (!apiKey) {
-		throw new Error(
-			"OPENAI_API_KEY environment variable is required. " +
-			"Add it to companion/services/pi-agent-service/.env",
-		);
-	}
+	const apiKey = requireApiKey();
 
 	const agent = new Agent({
 		initialState: {
@@ -147,10 +142,15 @@ export function createAgent(): Agent {
 	return agent;
 }
 
-/** The key for one-off model calls outside the agent loop (the result check). */
+/** The OpenAI key — for the agent, and for one-off calls outside it (the result check). */
 export function requireApiKey(): string {
 	const apiKey = process.env.OPENAI_API_KEY;
-	if (!apiKey) throw new Error("OPENAI_API_KEY environment variable is required.");
+	if (!apiKey) {
+		throw new Error(
+			"OPENAI_API_KEY environment variable is required. " +
+			"Add it to companion/services/pi-agent-service/.env",
+		);
+	}
 	return apiKey;
 }
 

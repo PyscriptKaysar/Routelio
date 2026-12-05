@@ -278,7 +278,6 @@ literally means "right now". HTTP is 100-300ms.
 |---|---|
 | `OPENAI_API_KEY` | Chat, the agent loop and the result check. Lives in `companion/services/pi-agent-service/.env` |
 | `ROUTELIO_AGENT_THINKING` | Agent reasoning level: `off` / `minimal` / `low` (default) / `medium` / `high`. Billed as output tokens |
-| `ROUTELIO_CHECKER_THINKING` | Result-check reasoning level: `low` / `medium` (default) / `high` |
 | `ROUTELIO_COST_LOG` | Where task costs are written (default `pi-agent-service/logs/task-costs.jsonl`, gitignored) |
 | `ROUTELIO_ENGINE_PORT` | Engine HTTP port (default 3041) |
 | `ROUTELIO_ENGINE_LOG_DIR` / `ROUTELIO_ENGINE_LOG_LEVEL` | Engine log location and `RUST_LOG` level |

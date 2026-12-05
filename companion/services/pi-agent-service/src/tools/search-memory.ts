@@ -162,9 +162,11 @@ export const searchMemory: AgentTool<typeof SearchMemoryParams, SearchMemoryDeta
 			// picked them by finding the first line containing the query's first word,
 			// which on a real page is a nav item or a table-of-contents entry. YouTube
 			// comments sat at line 32 of 147 and were never shown; the model concluded
-			// they weren't recorded. A stored row is capped at 4KB (~1k tokens), so a
-			// few whole records cost less than the screen-context tool routinely does.
-			const MAX_PAGES = 4;
+			// they weren't recorded.
+			// The budget is checked BEFORE each page is added, and a stored row can be
+			// up to 16 KB (timeline/extract.ts), so a result can reach about
+			// TOTAL_CHARS + one row (~34k chars). Left that way on purpose: it is what
+			// the model has been answering from (plans/10).
 			const TOTAL_CHARS = 18_000;
 
 			const lines = [
@@ -179,7 +181,7 @@ export const searchMemory: AgentTool<typeof SearchMemoryParams, SearchMemoryDeta
 				lines.push(`--- ${clock(r.started_at)}  [${r.app}] ${r.window ?? "(untitled)"}`);
 				if (r.url) lines.push(`    ${r.url}`);
 				if (!r.text) continue;
-				if (spent >= TOTAL_CHARS || lines.length > MAX_PAGES * 60) {
+				if (spent >= TOTAL_CHARS) {
 					omitted++;
 					continue;
 				}

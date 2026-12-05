@@ -27,6 +27,7 @@ not the vision layer.
 | [07 — Remove RapidOCR and the dead OCR code](07-remove-rapidocr.md) | ✅ **done** (3 Dec 2026) — RapidOCR, OCR client and 7 dead engine options removed |
 | [08 — Remove the switched-off embedding pipeline](08-remove-embedding-pipeline.md) | ✅ **done** (5 Dec 2026) — ~1,330 lines + sqlite-vec; `meta` moved to the timeline schema |
 | [09 — Remove the "LLM Test" page and the old chat path](09-remove-llm-test-page.md) | ✅ **done** (5 Dec 2026) — ~1,800 lines, 7 Rust deps; app warnings 6 → 0 |
+| [10 — Agent service review: the safe fixes](10-agent-review-safe-fixes.md) | ✅ **done** (5 Dec 2026) — retention bug fixed with a test; model input proven byte-identical |
 
 **Numbers are IDs, not rankings.** A plan gets its number the day it's written,
 in the order work *started*, and it never changes — otherwise every reference to

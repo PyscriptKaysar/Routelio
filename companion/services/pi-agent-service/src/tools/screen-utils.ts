@@ -85,13 +85,6 @@ export function pruneTree(node: UiaNode): UiaNode | null {
 }
 
 /**
- * One node as a line: `[Button] Save #e12 (disabled)`.
- *
- * Reason: the ref goes right after the name so the model reads it as part of
- * the element's identity, and `disabled` is spelled out — the old format
- * dropped it, which is how greyed-out buttons got clicked and reported as done.
- */
-/**
  * What a control holds, as an escaped string: `"\"3000\""`, `"a\nb"`.
  *
  * Reason: shown bare, a document holding `"3000"` read as `text: "3000"` and
@@ -104,6 +97,13 @@ export function quoted(s: string): string {
 	return JSON.stringify(s.replace(/\r\n?/g, "\n"));
 }
 
+/**
+ * One node as a line: `[Button] Save #e12 (disabled)`.
+ *
+ * Reason: the ref goes right after the name so the model reads it as part of
+ * the element's identity, and `disabled` is spelled out — the old format
+ * dropped it, which is how greyed-out buttons got clicked and reported as done.
+ */
 export function formatNodeLine(node: UiaNode): string {
 	const role = node.role ?? "unknown";
 	const name = node.name ?? "";

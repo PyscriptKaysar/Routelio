@@ -25,6 +25,7 @@ import {
 import { stripBoilerplate } from "../src/timeline/boilerplate.js";
 import { initTimelineSchema } from "../src/timeline/schema.js";
 import { readCheckpoint, writeCheckpoint } from "../src/timeline/worker.js";
+import { pruneTimeline } from "../src/timeline/retention.js";
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = "") {
@@ -168,6 +169,30 @@ try {
 	}
 	check("fresh database: checkpoint starts at 0", !error && fresh === 0, error);
 	check("checkpoint survives a write and read back", !error && roundTrip === 179, error || String(roundTrip));
+
+	// ── Retention by age ───────────────────────────────────────────
+	// Reason: stored stamps look like the engine's ("2026-12-05T01:14:51.841031200+00:00"),
+	// SQLite's datetime() like "2026-12-05 01:14:51". Compared as TEXT, 'T' sorts
+	// above ' ', so a row from the cutoff's own day looked newer than the cutoff
+	// and survived a day too long. The case below sits on that day, before it.
+	delete process.env.TIMELINE_MAX_DAYS;
+	const engineStamp = (d: Date) => d.toISOString().replace("Z", "000000+00:00");
+	const cutoff = new Date(Date.now() - 7 * 24 * 3_600_000);
+	const cutoffDayStart = new Date(Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth(), cutoff.getUTCDate()));
+	// Halfway between midnight and the cutoff: same UTC date, older than the cutoff.
+	const sameDayOlder = new Date((cutoffDayStart.getTime() + cutoff.getTime()) / 2);
+	const ageRow = (label: string, when: Date) =>
+		insert.run(engineStamp(when), engineStamp(when), "retention-test", label, null, "", `h-${label}`, 0);
+	ageRow("same-day-older", sameDayOlder);
+	ageRow("eight-days-old", new Date(Date.now() - 8 * 24 * 3_600_000));
+	ageRow("fresh", new Date());
+	pruneTimeline(db);
+	const kept = (db.prepare("SELECT window FROM timeline WHERE app = 'retention-test'").all() as { window: string }[]).map(
+		(r) => r.window,
+	);
+	check("retention: a row past the age limit on the cutoff's own day is deleted", !kept.includes("same-day-older"), kept.join(", "));
+	check("retention: an older row is deleted", !kept.includes("eight-days-old"));
+	check("retention: a fresh row is kept", kept.includes("fresh"));
 } finally {
 	db.close();
 	fs.rmSync(tmp, { force: true });

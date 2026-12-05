@@ -1,10 +1,11 @@
 /**
- * Screen context tool - retrieve current UI state from UIA trees
+ * Screen context tool — what a window shows, as the model reads it.
  *
- * Reason: Reads the latest UIA tree captured by the engine from the DB,
- * prunes non-interactive nodes, and formats as compact indented text
- * (following OpenClaw/Terminator's format) instead of verbose JSON.
- * Compact text is 3-5x more token-efficient than JSON.
+ * Reason: by default reads the latest UIA tree the engine stored in the DB;
+ * with `live: true` asks the engine to capture the named window right now
+ * (the only read that carries refs to act on). Either way the tree is pruned
+ * of non-interactive nodes and formatted as compact indented text (following
+ * OpenClaw/Terminator's format) instead of verbose JSON — 3-5x fewer tokens.
  */
 
 import { Type, type Static } from "@sinclair/typebox";
@@ -92,8 +93,7 @@ function formatAge(ms: number): string {
 const STALE_THRESHOLD_MS = 30_000;
 
 /**
- * Get the latest screen context from the database.
- * Queries the UIA tree without triggering new captures.
+ * Read a window: the last stored capture, or a fresh one with `live: true`.
  */
 export const getScreenContext: AgentTool<typeof GetScreenContextParams, ScreenContextDetails> = {
 	name: "get_screen_context",
@@ -262,11 +262,6 @@ export const getScreenContext: AgentTool<typeof GetScreenContextParams, ScreenCo
 			// Reason: only on live reads — they are the ones acted on. See reveal.ts.
 			const reveal = usingLive ? revealLine(flattenAttributes(rawTree)) : "";
 			if (reveal) contentParts.push("", reveal);
-
-			// Reason: the OCR block that lived here queried `ocr_text`, which the
-			// engine has never populated (OCR is disabled). It was a parameter the
-			// model could set that always returned nothing — a wasted tool call.
-			// Removed along with the `includeOcr` param.
 
 			const details: ScreenContextDetails = {
 				timestamp,

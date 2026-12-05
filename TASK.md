@@ -11,7 +11,7 @@
 
 ## Active
 
-**Project cleanup** — done 5 Dec 2026, waiting to be committed. Removed what
+**Project cleanup** — done and committed 5 Dec 2026. Removed what
 isn't used, checking each step didn't break what works.
 
 - ✅ Step 1 — a clean root: reference clones moved to `_reference/`, the unused
@@ -27,8 +27,18 @@ isn't used, checking each step didn't break what works.
   test), the outdated agent README, dead `build`/`start` scripts, two unused
   stores, the empty `ocr_text` table, plan 05's index line.
 
-**Cleanup is finished.** Restructuring (e.g. splitting `uia.rs`, 1,198 lines)
-is deliberately not part of it. Next: commit, then Shadow Mode (item 2 below).
+**Cleanup is finished** (committed). Restructuring (e.g. splitting `uia.rs`,
+1,198 lines) is deliberately not part of it.
+
+**Code review, one part at a time** — is the logic sound, readable, needed?
+Only behaviour-preserving fixes unless there's a real failure; nothing the
+model sees changes without before/after perception tests.
+- ✅ Agent service — [plan 10](plans/10-agent-review-safe-fixes.md): a bug
+  fixed with a test, an unused setting removed, dead code and wrong comments; model input proven identical.
+- Next: the engine's hands (`hands/`), then the rest of the engine (incl. raw
+  captures kept forever — found in plan 10), then the app.
+
+Shadow Mode (item 2 below) after the review.
 
 ## After that — my recommendation, in order
 
@@ -88,6 +98,7 @@ which looked correct every time.
 
 | What | When | Plan |
 |---|---|---|
+| **Agent service review**: memory retention date bug fixed (with a test); unused checker setting removed; unused `/status`, `conversationId`, dead cap removed; ~10 wrong comments fixed. Tool output byte-identical before/after | Dec 5, 2026 | [`plans/10-agent-review-safe-fixes.md`](plans/10-agent-review-safe-fixes.md) |
 | **Removed the "LLM Test" page** and everything only it used: old `chat.rs`, LLM settings, the memory-sync loop, `agent_chat`, 7 Rust deps; ~1,800 lines. Real app verified start to exit | Dec 5, 2026 | [`plans/09-remove-llm-test-page.md`](plans/09-remove-llm-test-page.md) |
 | **Removed the embedding pipeline**: worker, hybrid search, chunker, OpenAI embeddings client, sqlite-vec; ~1,330 lines. `meta` now created by the timeline schema (test added). Timeline verified on the real DB | Dec 5, 2026 | [`plans/08-remove-embedding-pipeline.md`](plans/08-remove-embedding-pipeline.md) |
 | **Removed RapidOCR**: the Python server, the engine's OCR client and frame gate, 7 ignored engine options, the `ocr_text` table setup; 854 lines. Hands smoke test 41/41 | Dec 3, 2026 | [`plans/07-remove-rapidocr.md`](plans/07-remove-rapidocr.md) |
