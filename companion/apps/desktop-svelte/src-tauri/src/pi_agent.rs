@@ -65,6 +65,23 @@ fn find_node_exe() -> Option<PathBuf> {
     None
 }
 
+/// Pass each `KEY=value` line of a .env file to the agent's environment.
+/// Blank lines and `#` comments are skipped; a missing file is not an error.
+fn apply_env_file(cmd: &mut Command, path: &Path) {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return;
+    };
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            cmd.env(key.trim(), value.trim());
+        }
+    }
+}
+
 fn agent_log_path() -> Option<PathBuf> {
     let root = find_repo_root()?;
     let log_dir = root.join("_db/logs");
@@ -163,37 +180,11 @@ pub fn agent_start(state: tauri::State<'_, AgentState>, app: tauri::AppHandle) -
     // Reason: Load .env from service directory if it exists.
     // dotenv in Node.js also loads it, but passing via env ensures it works
     // even if dotenv fails to find the file (e.g., wrong cwd).
-    let env_file = service_dir.join(".env");
-    if env_file.is_file() {
-        if let Ok(content) = std::fs::read_to_string(&env_file) {
-            for line in content.lines() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                if let Some((key, value)) = line.split_once('=') {
-                    cmd.env(key.trim(), value.trim());
-                }
-            }
-        }
-    }
+    apply_env_file(&mut cmd, &service_dir.join(".env"));
 
     // Reason: Also check Tauri app config dir for .env (production location)
     if let Ok(config_dir) = app.path().app_config_dir() {
-        let env_path = config_dir.join(".env");
-        if env_path.is_file() {
-            if let Ok(content) = std::fs::read_to_string(&env_path) {
-                for line in content.lines() {
-                    let line = line.trim();
-                    if line.is_empty() || line.starts_with('#') {
-                        continue;
-                    }
-                    if let Some((key, value)) = line.split_once('=') {
-                        cmd.env(key.trim(), value.trim());
-                    }
-                }
-            }
-        }
+        apply_env_file(&mut cmd, &config_dir.join(".env"));
     }
 
     // Reason: stdout is piped so we can read the port announcement (first line).

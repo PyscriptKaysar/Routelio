@@ -2,10 +2,11 @@
   import { Bolt, User, CreditCard, HelpCircle, Bug, LogOut, ExternalLink, Globe, Shield, Keyboard, Settings } from 'lucide-svelte';
   import { clsx } from 'clsx';
   import { onMount } from 'svelte';
-  
+  import type { View } from '../lib/stores';
+
   const { isDarkMode, onNavigate } = $props<{
     isDarkMode: boolean;
-    onNavigate: (view: 'hub' | 'chat' | 'brain' | 'rewind' | 'settings', tab?: string) => void;
+    onNavigate: (view: View, tab?: string) => void;
   }>();
   
   let isOpen = $state(false);

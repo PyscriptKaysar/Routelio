@@ -3,6 +3,7 @@
   import { AlertCircle, ArrowUp, Plus, RotateCw, Square } from 'lucide-svelte';
   import { clsx } from 'clsx';
   import { backend, busy, ensureBackend, items, newChat, send, stop } from '../../lib/agent/session';
+  import { engineStatus, isEngineRunning } from '../../lib/stores';
   import type { CheckItem, Item, Step } from '../../lib/agent/turn';
   import { renderMarkdown } from '../../lib/markdown';
   import StepFeed from './chat/StepFeed.svelte';
@@ -46,6 +47,10 @@
   });
 
   const ready = $derived($backend.phase === 'ready');
+  // Reason: read the engine's live status (polled every 5s, and set at once
+  // by the Watch toggle), not the snapshot taken at startup — after Watch was
+  // turned off, Chat kept saying "watching your screen".
+  const notWatchingWhy = $derived($engineStatus.error ?? $backend.error);
 
   // Reason: follow new content only while the reader is already at the
   // bottom. Yanking the view down while they scroll back through a long
@@ -101,9 +106,11 @@
         >
           <RotateCw class="h-3 w-3" /> Retry
         </button>
-      {:else if !$backend.watching}
+      {:else if !$isEngineRunning}
         <span class="h-2 w-2 shrink-0 rounded-full bg-amber-400"></span>
-        <span class="truncate text-amber-400" title={$backend.error ?? ''}>Ready, but not watching the screen — {$backend.error}</span>
+        <span class="truncate text-amber-400" title={notWatchingWhy ?? ''}>
+          Ready, but not watching the screen{notWatchingWhy ? ` — ${notWatchingWhy}` : ''}
+        </span>
       {:else}
         <span class="h-2 w-2 shrink-0 rounded-full bg-emerald-400"></span>
         <span class="text-neutral-500">Ready · watching your screen</span>

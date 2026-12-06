@@ -5,7 +5,7 @@
 > The detail lives in the plan doc it points at (see [`plans/`](plans/)).
 > The long-term direction lives in [`PLANNING.md`](PLANNING.md).
 
-**Updated:** 5 Dec 2026
+**Updated:** 6 Dec 2026
 
 ---
 
@@ -44,8 +44,18 @@ model sees changes without before/after perception tests.
   `uia.rs`). Checked: no caller in code, tests or scripts; replaced by
   `/snapshot` on 15 Nov (commit eebaebb); 0 requests in the engine logs.
   After: `/capture` 404, agent live read works, `smoke-hands.ts` 41/41.
-- Next: the rest of the engine — `uia.rs`, `capture.rs`, `db.rs`, `main.rs` —
-  then the app.
+- ✅ Rest of the engine (`uia.rs`, `capture.rs`, `db.rs`, `main.rs`) — no bugs.
+  **Left unchanged on purpose** (founder, 6 Dec: too risky for the capture
+  loop): the diff gate looks up the window name twice per tick and keeps an
+  unused copy of the tree; `description`/`label` are never filled; a few
+  stale comments. Works as is.
+- ✅ The app — no bugs. Fixed: Chat said "watching your screen" after Watch
+  was turned off (it now reads the live engine status; checked by screenshot
+  with the engine on and off). Tidied: view type copied 4×, `.env` loop
+  written twice, 3 stale comments. Left alone: the 3030/3041 port check
+  (fixing it would stop the app starting while an old engine runs).
+
+**Code review finished** (6 Dec 2026). Next: Shadow Mode (item 2 below).
 - **Parked (founder, 5 Dec):** raw captures (`uia_trees`) are kept forever —
   93 of the database's 94 MB, incl. private windows the timeline refuses.
   Leave as is until the product is further along.
@@ -110,6 +120,7 @@ which looked correct every time.
 
 | What | When | Plan |
 |---|---|---|
+| **App review**: Chat's "watching" status now live; small tidy-ups. Tests 35/35, type check 0, verified by screenshot | Dec 6, 2026 | — (small fix) |
 | **Dead `/capture` route removed** (+ its window matcher, 120 lines). No callers since 15 Nov, 0 requests in logs; live reads verified through `/snapshot` | Dec 5, 2026 | — (small fix) |
 | **Engine hands review**: no bugs; dead idle-time tracking removed, two comments corrected. `smoke-hands.ts` 41/41 before and after | Dec 5, 2026 | — (small fix) |
 | **Agent service review**: memory retention date bug fixed (with a test); unused checker setting removed; unused `/status`, `conversationId`, dead cap removed; ~10 wrong comments fixed. Tool output byte-identical before/after | Dec 5, 2026 | [`plans/10-agent-review-safe-fixes.md`](plans/10-agent-review-safe-fixes.md) |

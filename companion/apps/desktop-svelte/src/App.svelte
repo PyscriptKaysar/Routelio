@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { currentView, isEngineRunning } from './lib/stores';
+  import { currentView, isEngineRunning, type View } from './lib/stores';
   import { startPollingEngineStatus, startEngine, stopEngine } from './lib/tauri';
   import { ensureBackend, send } from './lib/agent/session';
   import TitleBar from './components/TitleBar.svelte';
@@ -19,16 +19,13 @@
   onMount(() => {
     // Start polling engine status
     startPollingEngineStatus();
-    // Reason: bring the engine and the agent up on launch. They used to need
-    // switching on by hand in the developer panel before anything worked.
+    // Reason: bring the engine and the agent up on launch — nothing should
+    // need switching on by hand before the app works.
     void ensureBackend();
   });
 
   // Navigation handlers
-  function handleNavigate(
-    view: 'hub' | 'chat' | 'brain' | 'rewind' | 'settings',
-    tab?: string
-  ) {
+  function handleNavigate(view: View, tab?: string) {
     if (tab) {
       activeSettingsTab = tab;
     }

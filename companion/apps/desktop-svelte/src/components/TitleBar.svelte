@@ -2,9 +2,10 @@
   import { LayoutGrid, MessageSquare, BrainCircuit, History, Sun, Moon, Zap } from 'lucide-svelte';
   import SettingsMenu from './SettingsMenu.svelte';
   import { clsx } from 'clsx';
-  
-  export let currentView: 'hub' | 'chat' | 'brain' | 'rewind' | 'settings';
-  export let onNavigate: (view: 'hub' | 'chat' | 'brain' | 'rewind' | 'settings', tab?: string) => void;
+  import type { View } from '../lib/stores';
+
+  export let currentView: View;
+  export let onNavigate: (view: View, tab?: string) => void;
   export let isDarkMode: boolean;
   export let onToggleTheme: () => void;
   

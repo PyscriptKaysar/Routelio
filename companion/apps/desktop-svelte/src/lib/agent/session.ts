@@ -15,12 +15,12 @@ export interface Backend {
   phase: 'starting' | 'ready' | 'error';
   /** http://127.0.0.1:<port> once the agent is up. */
   baseUrl: string | null;
-  /** Is the capture engine running? Without it there is nothing to see or act on. */
-  watching: boolean;
   error: string | null;
 }
 
-export const backend = writable<Backend>({ phase: 'starting', baseUrl: null, watching: false, error: null });
+// Reason: whether the engine is running is not kept here — it changes after
+// startup (the Watch toggle), so the Chat view reads `isEngineRunning`.
+export const backend = writable<Backend>({ phase: 'starting', baseUrl: null, error: null });
 export const items = writable<Item[]>([]);
 export const busy = writable(false);
 
@@ -29,9 +29,8 @@ let starting: Promise<void> | null = null;
 /**
  * Start the engine and the agent if they aren't running.
  *
- * Reason: until now both had to be switched on by hand in the developer
- * panel. A product that needs two hidden toggles before it answers "hello"
- * isn't one.
+ * Reason: a product that needs two hidden toggles before it answers "hello"
+ * isn't one — so both come up on launch, with nothing to switch on by hand.
  */
 export function ensureBackend(): Promise<void> {
   if (starting) return starting;
@@ -50,7 +49,6 @@ export function ensureBackend(): Promise<void> {
       backend.set({
         phase: 'ready',
         baseUrl: `http://127.0.0.1:${agent.port}`,
-        watching: engine.state === 'running',
         // Reason: the agent can still answer from memory with the engine
         // down, so this is a warning to show, not a failure to stop on.
         error: engine.state === 'running' ? null : engine.error || 'The screen engine is not running.'
@@ -59,7 +57,6 @@ export function ensureBackend(): Promise<void> {
       backend.set({
         phase: 'error',
         baseUrl: null,
-        watching: false,
         error: err instanceof Error ? err.message : String(err)
       });
     } finally {

@@ -280,15 +280,15 @@ export function applyEvent(items: Item[], event: UiEvent): Item[] {
   }
 }
 
+function lastCheckOf(items: Item[]): CheckItem | undefined {
+  return [...items].reverse().find((i): i is CheckItem => i.kind === 'check');
+}
+
 /**
  * Close out a turn: nothing may be left spinning or half-streamed.
  * `stopped` marks interrupted steps as not done rather than leaving them
  * looking like they are still in progress.
  */
-function lastCheckOf(items: Item[]): CheckItem | undefined {
-  return [...items].reverse().find((i): i is CheckItem => i.kind === 'check');
-}
-
 export function settle(items: Item[], stopped: boolean): Item[] {
   return items.map((it) => {
     if (it.kind === 'step' && it.tone === 'running') {
